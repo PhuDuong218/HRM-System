@@ -31,9 +31,18 @@ import java.util.concurrent.*;
  */
 public class EmployeeActivity extends AppCompatActivity {
     private static final int BLUE = 0xff004581, INK = 0xff163d5c, MUTED = 0xff6d8196;
+    private TextInputEditText leaveEvidenceTarget;private boolean evidenceUploading;
+    private final androidx.activity.result.ActivityResultLauncher<String> leaveEvidencePicker=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.GetContent(),uri->{
+        final TextInputEditText target=leaveEvidenceTarget;if(uri==null||target==null)return;evidenceUploading=true;target.setText("Đang tải minh chứng…");
+        this.executor.execute(()->{try{byte[] bytes;try(java.io.InputStream input=getContentResolver().openInputStream(uri);java.io.ByteArrayOutputStream output=new java.io.ByteArrayOutputStream()){if(input==null)throw new java.io.IOException("Không mở được tệp");byte[] buffer=new byte[8192];int size;while((size=input.read(buffer))!=-1){if(output.size()+size>3*1024*1024)throw new java.io.IOException("Minh chứng tối đa 3 MB");output.write(buffer,0,size);}bytes=output.toByteArray();}
+            JSONObject uploaded=this.api.send("/employee-requests/evidence","POST",this.session.token(),json("content",android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)));
+            runOnUiThread(()->{evidenceUploading=false;if(target==leaveEvidenceTarget){target.setText(uploaded.optString("reference"));target.setError(null);toast("Đã đính kèm minh chứng");}});
+        }catch(Exception error){runOnUiThread(()->{evidenceUploading=false;if(target==leaveEvidenceTarget){target.setText("");target.setError(HrmApi.message(error));target.requestFocus();}});}});
+    });
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private HrmApplication session;
     private HrmApi api;
+    private MobileNotifications notifications;
     private LinearLayout body;
     private BottomNavigationView navigation;
     private View loading;
@@ -51,6 +60,13 @@ public class EmployeeActivity extends AppCompatActivity {
         JSONObject run() throws Exception;
     }
 
+    public boolean showNotificationPage(JSONObject target){
+        JSONObject detail=target.optJSONObject("detail");String kind=target.optString("referenceType");
+        if(kind.equals("overtime_requests")){navigation.setSelectedItemId(R.id.navRequests);category="ot";render();fetch("/api/overtime/workspace/requests/"+target.optLong("referenceId"),this::otDetail);return true;}
+        if(kind.equals("attendance_records")){category="regular";navigation.setSelectedItemId(R.id.navAttendance);long schedule=target.optLong("scheduleId");fetch("/api/attendance-workspace/schedules/"+schedule+"?mine=true",this::attendanceDetail);return true;}
+        navigation.setSelectedItemId(R.id.navRequests);
+        category=kind.equals("attendance_portal_requests")?"regular":detail!=null&&detail.optString("requestType").equals("NGHI_VIEC")?"resignation":"leave";render();return false;
+    }
     private static LocalDate today() {
         return LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
     }
@@ -95,13 +111,17 @@ public class EmployeeActivity extends AppCompatActivity {
             if (!writing)
                 render();
         });
+        notifications=new MobileNotifications(this,api,session,findViewById(R.id.employeeBell),findViewById(R.id.employeeNotificationBadge));
         render();
     }
 
     @Override protected void onResume(){
         super.onResume();
+        if(notifications!=null)notifications.start();
         if(body!=null && api!=null && session!=null && session.token()!=null && !writing && pendingReads==0)render();
     }
+
+    @Override protected void onPause(){if(notifications!=null)notifications.stop();super.onPause();}
 
     private int dp(float n) {
         return (int) (n * getResources().getDisplayMetrics().density + .5f);
@@ -444,7 +464,7 @@ public class EmployeeActivity extends AppCompatActivity {
         body.removeAllViews();
         body.setPadding(dp(16), dp(16), dp(16), dp(16));
         findViewById(R.id.employeeHeader)
-                .setVisibility((section.equals("schedule") || section.equals("attendance")) ? View.GONE : View.VISIBLE);
+                .setVisibility(View.VISIBLE);
         loading.setVisibility(View.GONE);
         ((NestedScrollView) findViewById(R.id.employeeScroll)).scrollTo(0, 0);
         switch (section) {
@@ -462,6 +482,9 @@ public class EmployeeActivity extends AppCompatActivity {
                 break;
             case "profile":
                 profile();
+                break;
+            case "salary":
+                salary();
                 break;
             default:
                 home();
@@ -482,6 +505,10 @@ public class EmployeeActivity extends AppCompatActivity {
             navigation.setSelectedItemId(R.id.navRequests);
             category = "ot";
             page = 0;
+            render();
+        });
+        button(quick, "Phiếu lương của tôi", false, () -> {
+            section = "salary";
             render();
         });
         fetch("/api/attendance-workspace/records?mine=true&from=" + today() + "&to=" + today() + "&page=0", data -> {
@@ -1140,10 +1167,7 @@ public class EmployeeActivity extends AppCompatActivity {
             button(box,"Yêu cầu điều chỉnh / bổ sung",false,()->{}).setEnabled(false);
             box.addView(text("Công đã được xác nhận",12,MUTED,false));
         }
-        if (section.equals("attendance") && !ot && row.optBoolean("canRequest") && !"DA_XAC_NHAN".equals(str(row,"verificationStatus")))
-            button(box, "Yêu cầu điều chỉnh / bổ sung", false,
-                    () -> fetch("/api/attendance-workspace/schedules/" + row.optLong("scheduleId") + "?mine=true",
-                            d -> attendanceProposal(d.getJSONObject("row"))));
+        if (section.equals("attendance") && !ot) addAttendanceProposalAction(box, row);
         if (section.equals("attendance") && ot && str(o, "actualEnd").isEmpty())
             button(box, "Bổ sung công OT", false, () -> supplementCandidates(o.optLong("overtimeId")));
         outer.addView(content);
@@ -1172,6 +1196,21 @@ public class EmployeeActivity extends AppCompatActivity {
         if(!out.isEmpty())box.addView(text(out,13,INK,true));
     }
 
+    private void supplementRequestBadge(LinearLayout box, JSONObject row) {
+        String status = str(row, "supplementRequestStatus");
+        String note;
+        switch (status) {
+            case "CHO_XU_LY": note = "Đã gửi yêu cầu bổ sung công · Chờ xử lý"; break;
+            case "DANG_XU_LY": note = "Yêu cầu bổ sung công · Đã tiếp nhận"; break;
+            case "DA_CHAP_NHAN": note = "Yêu cầu bổ sung công · Đã chấp nhận"; break;
+            case "TU_CHOI": note = "Yêu cầu bổ sung công · Đã từ chối"; break;
+            default: return;
+        }
+        if (!note.isEmpty()) {
+            badge(box, note, status);
+        }
+    }
+
     private void attendanceFacts(LinearLayout box, JSONObject row, JSONObject actual, boolean ot) {
         clockTimingFacts(box,str(ot?actual:row,ot?"requestedStart":"plannedStart"),str(ot?actual:row,ot?"requestedEnd":"plannedEnd"),str(actual,"actualStart"),str(actual,"actualEnd"));
         line(box, "Giờ vào thực tế", str(actual,"actualStart").isEmpty()?"Chưa check-in":time(str(actual,"actualStart")));
@@ -1180,6 +1219,7 @@ public class EmployeeActivity extends AppCompatActivity {
             String status = str(row, "verificationStatus");
             badge(box, "DA_XAC_NHAN".equals(status)?"Công đã được xác nhận":"Công chưa xác nhận toàn bộ",status.isEmpty()?"CHO":status);
             clockReviewFacts(box,row);
+            supplementRequestBadge(box, row);
             String result = str(row, "attendanceResult");
             if (!result.isEmpty())
                 badge(box, label(result), result);
@@ -1329,10 +1369,7 @@ public class EmployeeActivity extends AppCompatActivity {
             button(box,"Yêu cầu điều chỉnh / bổ sung",false,()->{}).setEnabled(false);
             box.addView(text("Công đã được xác nhận",12,MUTED,false));
         }
-        if (r.optBoolean("canRequest") && !"DA_XAC_NHAN".equals(str(r,"verificationStatus")))
-            button(box, "Yêu cầu điều chỉnh / bổ sung", false,
-                    () -> fetch("/api/attendance-workspace/schedules/" + id + "?mine=true",
-                            d -> attendanceProposal(d.getJSONObject("row"))));
+        addAttendanceProposalAction(box, r);
     }
 
     private void attendanceDetail(JSONObject detail) throws Exception {
@@ -1362,7 +1399,12 @@ public class EmployeeActivity extends AppCompatActivity {
                 .append("\nXử lý: ").append(str(request,"processor")).append(" · ").append(utc(str(request,"processedAt")));
         }
         MaterialAlertDialogBuilder details = new MaterialAlertDialogBuilder(this).setTitle(str(r, "shift")).setMessage(info).setPositiveButton("Đóng", null);
-        if (r.optBoolean("canRequest") && !"DA_XAC_NHAN".equals(str(r,"verificationStatus"))) details.setNeutralButton("Gửi yêu cầu điều chỉnh", (dialog, which) -> attendanceProposal(r));
+        if (r.optBoolean("canRequest") && !"DA_XAC_NHAN".equals(str(r,"verificationStatus"))) {
+            details.setNeutralButton(attendanceProposalLabel(r), (dialog, which) -> attendanceProposal(r));
+        } else if (r.optBoolean("checkoutSupplementTooEarly")) {
+            info.append("\nCa còn trong giờ làm việc. Hãy check-out trực tiếp khi kết thúc làm việc.");
+            details.setMessage(info.toString());
+        }
         details.show();
     }
 
@@ -1396,10 +1438,63 @@ public class EmployeeActivity extends AppCompatActivity {
         });
     }
 
+
+    private void ownResignations() {
+        LinearLayout create=card("Đơn xin nghỉ việc của tôi");
+        create.addView(text("Gửi đề nghị để trưởng phòng và HR/ADMIN xử lý theo thẩm quyền. Nộp hoặc duyệt đơn chưa đồng nghĩa nghỉ việc ngay; cần hoàn tất bàn giao và đến ngày hiệu lực.",13,MUTED,false));
+        button(create,"Nộp đơn xin nghỉ việc",true,this::resignationForm);
+        fetch("/employee-requests/mine?type=NGHI_VIEC&page="+page+"&size=10",data->{
+            JSONArray rows=data.optJSONArray("content");
+            if(rows==null||rows.length()==0)card("Chưa có đơn nghỉ việc").addView(text("Đơn đã gửi và kết quả xử lý sẽ hiển thị tại đây.",13,MUTED,false));
+            else for(int i=0;i<rows.length();i++){
+                JSONObject r=rows.getJSONObject(i);LinearLayout box=card(str(r,"requestCode"));
+                badge(box,!str(r,"withdrawnAt").isEmpty()?"Đã rút đơn":label(str(r,"status")),str(r,"status"));
+                line(box,"Ngày làm cuối đề nghị",str(r,"requestedLastWorkingDate"));
+                line(box,"Ngày làm cuối được duyệt",str(r,"approvedLastWorkingDate"));
+                line(box,"Ngày gửi",utc(str(r,"submittedAt")));line(box,"Lý do",str(r,"reason"));
+                button(box,"Chi tiết và lịch sử",false,()->fetch("/employee-requests/"+r.optLong("requestId"),detail->{
+                    StringBuilder message=new StringBuilder("Trạng thái: ").append(!str(detail,"withdrawnAt").isEmpty()?"Đã rút đơn":label(str(detail,"status")))
+                        .append("\nNgày làm cuối đề nghị: ").append(str(detail,"requestedLastWorkingDate"))
+                        .append("\nNgày làm cuối được duyệt: ").append(str(detail,"approvedLastWorkingDate"))
+                        .append("\nNgày gửi: ").append(utc(str(detail,"submittedAt")))
+                        .append("\nNgày xử lý: ").append(utc(str(detail,"processedAt")))
+                        .append("\nLý do: ").append(str(detail,"reason"))
+                        .append("\nLý do từ chối: ").append(str(detail,"rejectionReason"))
+                        .append("\nLưu ý báo trước: ").append(str(detail,"noticeWarning"));
+                    JSONArray history=detail.optJSONArray("history");
+                    if(history!=null)for(int n=0;n<history.length();n++){JSONObject h=history.getJSONObject(n);message.append("\n\n").append(utc(str(h,"occurredAt"))).append(" · ").append(str(h,"actor")).append("\n").append(resignationAction(str(h,"action"))).append("\n").append(str(h,"reason"));}
+                    new MaterialAlertDialogBuilder(this).setTitle(str(detail,"requestCode")).setMessage(message).setPositiveButton("Đóng",null).show();
+                }));
+                if("CHO_DUYET".equals(str(r,"status"))&&str(r,"withdrawnAt").isEmpty())button(box,"Rút đơn",false,()->{
+                    LinearLayout form=form();TextInputEditText reason=input(form,"Lý do rút đơn *","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                    dialog("Rút đơn xin nghỉ việc",form,"Tiếp tục",d->{if(value(reason).isEmpty()||value(reason).length()>1000){reason.setError("Nhập lý do tối đa 1000 ký tự");reason.requestFocus();return;}write("/employee-requests/"+r.optLong("requestId")+"/withdraw","POST",json("reason",value(reason)),"Xác nhận rút đơn xin nghỉ việc?",d);});
+                });
+            }
+            pages(data);
+        });
+    }
+    private String resignationAction(String action){
+        switch(action){case "RESIGNATION_REQUEST_CREATE":return "Nộp đơn nghỉ việc";case "REQUEST_HEAD_APPROVE":return "Duyệt cấp 1";case "REQUEST_HEAD_REJECT":return "Từ chối cấp 1";case "REQUEST_APPROVE":return "Duyệt cuối";case "REQUEST_REJECT":return "Từ chối đơn";case "REQUEST_WITHDRAW":return "Rút đơn";case "RESIGNATION_EXECUTE":return "Áp dụng nghỉ việc";default:return action;}
+    }
+    private void resignationForm(){
+        LinearLayout box=form();box.addView(text("Chọn ngày làm việc cuối cùng đề nghị. Hệ thống kiểm tra thời hạn báo trước và các nghĩa vụ bàn giao khi duyệt.",13,MUTED,false));
+        final LocalDate[] last={today().plusDays(30)};
+        TextInputEditText date=input(box,"Ngày làm việc cuối đề nghị *",last[0].format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),InputType.TYPE_NULL);
+        date.setFocusable(false);date.setCompoundDrawablesWithIntrinsicBounds(0,0,android.R.drawable.ic_menu_my_calendar,0);
+        date.setOnClickListener(v->pickDate(last[0],chosen->{last[0]=chosen;date.setText(chosen.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")));}));
+        TextInputEditText reason=input(box,"Lý do xin nghỉ việc *","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        dialog("Nộp đơn xin nghỉ việc",box,"Gửi đơn",d->{
+            if(last[0].isBefore(today())){date.setError("Ngày làm cuối không được ở quá khứ");date.requestFocus();return;}
+            if(value(reason).isEmpty()||value(reason).length()>1000){reason.setError("Nhập lý do tối đa 1000 ký tự");reason.requestFocus();return;}
+            write("/employee-requests/resignation","POST",json("requestedLastWorkingDate",last[0].toString(),"reason",value(reason)),"Xác nhận gửi đơn xin nghỉ việc với ngày làm cuối "+last[0].format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))+"?",d);
+        });
+    }
+
     private void ownLeaveRequests() {
         LinearLayout create=card("Nghỉ phép của tôi");
         create.addView(text("Nghỉ phép năm trừ quỹ giờ khi được duyệt. Nghỉ ốm và thai sản theo chính sách riêng, không trừ phép năm. Đơn được chuyển theo quy trình duyệt của trung tâm.",12,MUTED,false));
-        button(create,"Nộp đơn nghỉ phép",true,()->fetch("/api/me/leave-options",this::leaveForm));
+        button(create,"Nộp đơn nghỉ phép",true,()->fetch("/api/me/leave-options",options->leaveForm(options,false)));
+        button(create,"Bổ sung phép",false,()->fetch("/api/me/leave-options",options->leaveForm(options,true)));
         fetch("/employee-requests/mine?type=NGHI_PHEP&size=100", data->{
             JSONArray rows=data.optJSONArray("content");
             if(rows==null||rows.length()==0){card("Chưa có đơn nghỉ phép").addView(text("Các đơn mới sẽ xuất hiện ở đây sau khi gửi thành công.",13,MUTED,false));return;}
@@ -1408,7 +1503,7 @@ public class EmployeeActivity extends AppCompatActivity {
                 badge(box,str(request,"withdrawnAt").isEmpty()?label(str(request,"status")):"Đã rút / hủy",str(request,"status"));
                 line(box,"Thời gian nghỉ",time(str(request,"leaveStart"))+" → "+time(str(request,"leaveEnd")));
                 line(box,"Lý do",str(request,"reason"));
-                if(request.optBoolean("canCancelLeave"))button(box,"Hủy đơn nghỉ phép",false,()->cancelLeaveForm(request));
+                if(request.optBoolean("canCancelLeave"))button(box,"CHO_DUYET".equals(str(request,"status"))?"Rút đơn nghỉ phép":"Hủy đơn nghỉ phép",false,()->cancelLeaveForm(request));
                 else if(!str(request,"cancelLeaveBlocker").isEmpty())box.addView(text(str(request,"cancelLeaveBlocker"),12,MUTED,false));
                 if(!str(request,"withdrawnAt").isEmpty())line(box,"Hủy đơn",utc(str(request,"withdrawnAt"))+" · "+str(request,"withdrawnBy")+" · "+str(request,"withdrawalReason"));
                 button(box,"Chi tiết và kết quả",false,()->fetch("/employee-requests/"+request.optLong("requestId"),detail->{
@@ -1420,32 +1515,46 @@ public class EmployeeActivity extends AppCompatActivity {
         });
     }
     private void cancelLeaveForm(JSONObject request){
-        LinearLayout box=form();box.addView(text("Hủy "+str(request,"requestCode")+" trước giờ bắt đầu nghỉ. Đơn đã duyệt được hoàn quỹ phép nếu đủ điều kiện.",13,INK,false));
+        boolean pending = "CHO_DUYET".equals(str(request,"status"));
+        String action = pending ? "Rút đơn nghỉ phép" : "Hủy đơn nghỉ phép";
+        LinearLayout box=form();
+        box.addView(text(pending ? "Bạn có thể rút đơn khi cấp trên chưa xử lý."
+                : "Đơn đã duyệt được hoàn quỹ phép nếu hủy hợp lệ.",13,INK,false));
         TextInputEditText reason=input(box,"Lý do hủy *","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        dialog("Hủy đơn nghỉ phép",box,"Tiếp tục",dialog->{if(value(reason).isEmpty()||value(reason).length()>1000){reason.setError("Nhập lý do tối đa 1000 ký tự");reason.requestFocus();return;}write("/employee-requests/"+request.optLong("requestId")+"/cancel-leave","POST",json("reason",value(reason)),"Xác nhận hủy đơn nghỉ phép?",dialog);});
+        dialog(action,box,"Tiếp tục",dialog->{if(value(reason).isEmpty()||value(reason).length()>1000){reason.setError("Nhập lý do tối đa 1000 ký tự");reason.requestFocus();return;}write("/employee-requests/"+request.optLong("requestId")+(pending ? "/withdraw" : "/cancel-leave"),"POST",json("reason",value(reason)),"Xác nhận "+action.toLowerCase(java.util.Locale.ROOT)+"?",dialog);});
     }
-    private void leaveForm(JSONObject options) throws Exception {
+    private void leaveForm(JSONObject options, boolean retroactive) throws Exception {
         JSONArray types=options.optJSONArray("types");if(types==null||types.length()==0){toast("Chưa có loại nghỉ hoạt động. Liên hệ ADMIN.");return;}
         LinearLayout box=form();List<String> labels=new ArrayList<>();for(int i=0;i<types.length();i++)labels.add(types.getJSONObject(i).getString("typeName"));
         box.addView(text("Loại nghỉ",13,INK,true));Spinner type=new Spinner(this);type.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(type);
-        DateField start=new DateField(box,"Bắt đầu nghỉ *",today().plusDays(1).atTime(8,0).toString(),false),end=new DateField(box,"Kết thúc nghỉ * (không gồm thời điểm này)",today().plusDays(1).atTime(17,0).toString(),false);
+        LocalDate initialDay = retroactive ? today().minusDays(1) : today();
+        box.addView(text(retroactive ? "Chọn khoảng nghỉ đã qua, trong hạn nộp bù của loại nghỉ." : "Chọn ngày nghỉ từ hôm nay trở đi.",12,MUTED,false));
+        DateField start=new DateField(box,"Bắt đầu nghỉ *",initialDay.atTime(8,0).toString(),false),end=new DateField(box,"Kết thúc nghỉ * (không gồm thời điểm này)",initialDay.atTime(17,0).toString(),false);
         TextView policy=text("",12,MUTED,false);box.addView(policy);
-        TextInputEditText reason=input(box,"Lý do *","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE),evidence=input(box,"Tham chiếu giấy tờ / giấy khám bệnh","",InputType.TYPE_CLASS_TEXT);
+        TextInputEditText reason=input(box,"Lý do *","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE),evidence=input(box,"Minh chứng đính kèm (JPG, PNG, PDF)","",InputType.TYPE_CLASS_TEXT);
+        evidence.setKeyListener(null);leaveEvidenceTarget=evidence;button(box,"Chọn giấy khám bệnh / minh chứng",false,()->{if(!evidenceUploading)leaveEvidencePicker.launch("*/*");});
         Runnable update=()->{JSONObject t=types.optJSONObject(type.getSelectedItemPosition());if(t==null)return;String code=str(t,"typeCode");boolean maternity=code.equals("MATERNITY")||code.equals("THAI_SAN");policy.setText(maternity?"Chính sách trung tâm: nam tối đa "+options.optInt("maleDays",14)+" ngày lịch, nữ tối đa "+options.optInt("femaleMonths",6)+" tháng mỗi đơn. Cần minh chứng.":t.optBoolean("evidenceRequired")?"Loại nghỉ này cần tham chiếu giấy tờ minh chứng.":"Phép năm tính theo giờ làm việc được phân công, trừ quỹ khi được duyệt.");if(maternity){try{LocalDateTime from=LocalDateTime.parse(start.value);end.value=(str(options,"gender").equals("MALE")?from.plusDays(options.optInt("maleDays",14)):from.plusMonths(options.optInt("femaleMonths",6))).toString();end.edit.setText(time(end.value));}catch(Exception ignored){}}};
         type.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int position,long id){update.run();}});
         start.edit.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){}public void afterTextChanged(android.text.Editable e){update.run();}});
-        dialog("Nộp đơn nghỉ phép",box,"Gửi đơn",d->{JSONObject t=types.optJSONObject(type.getSelectedItemPosition());if(t==null)return;
+        dialog(retroactive?"Bổ sung phép":"Nộp đơn nghỉ phép",box,"Gửi đơn",d->{JSONObject t=types.optJSONObject(type.getSelectedItemPosition());if(t==null)return;
             if(start.value.isEmpty()||end.value.isEmpty()||end.value.compareTo(start.value)<=0){end.edit.setError("Giờ kết thúc phải sau bắt đầu");end.edit.requestFocus();return;}
             if(value(reason).isEmpty()||value(reason).length()>1000){reason.setError("Nhập lý do tối đa 1000 ký tự");reason.requestFocus();return;}
-            if(t.optBoolean("evidenceRequired")&&value(evidence).isEmpty()){evidence.setError("Cần tham chiếu minh chứng");evidence.requestFocus();return;}
-            write("/employee-requests/leave","POST",json("leaveTypeId",t.optLong("leaveTypeId"),"leaveStart",start.value,"leaveEnd",end.value,"reason",value(reason),"evidenceReference",value(evidence)),"Gửi đơn nghỉ phép để xét duyệt?",d);
+            if(evidenceUploading){toast("Đợi tải minh chứng xong");return;}if(t.optBoolean("evidenceRequired")&&value(evidence).isEmpty()){evidence.setError("Cần đính kèm minh chứng");evidence.requestFocus();return;}
+            boolean pastDate = LocalDateTime.parse(start.value).toLocalDate().isBefore(today());
+            if (pastDate != retroactive) {
+                start.edit.setError(retroactive ? "Chọn ngày trước hôm nay" : "Ngày đã qua. Hãy chọn Bổ sung phép.");
+                start.edit.requestFocus();
+                return;
+            }
+            write("/employee-requests/leave","POST",json("leaveTypeId",t.optLong("leaveTypeId"),"leaveStart",start.value,"leaveEnd",end.value,"reason",value(reason),"evidenceReference",value(evidence),"retroactive",retroactive),retroactive?"Gửi đơn bổ sung phép để xét duyệt?":"Gửi đơn nghỉ phép để xét duyệt?",d);
         });
     }
 
     private void requests() {
         title("Đơn của tôi", "Theo dõi đề nghị cá nhân và kết quả xử lý.");
-        tabs(new String[] { "Điều chỉnh công", "Đơn OT", "Bổ sung công OT", "Nghỉ phép" },
-                new String[] { "regular", "ot", "supplement", "leave" });
+        tabs(new String[] { "Điều chỉnh công", "Đơn OT", "Bổ sung công OT", "Nghỉ phép", "Nghỉ việc" },
+                new String[] { "regular", "ot", "supplement", "leave", "resignation" });
+        if(category.equals("resignation")){ownResignations();return;}
         if(category.equals("leave")){ownLeaveRequests();return;}
         range();
         if (category.equals("ot")) {
@@ -1515,7 +1624,7 @@ public class EmployeeActivity extends AppCompatActivity {
                     }
                 }
             if (names.isEmpty()) {
-                toast("Không có công đủ điều kiện trong khoảng ngày đã chọn. Có thể bổ sung công cho lịch đã bắt đầu chưa có công, bổ sung giờ ra sau khi ca kết thúc hoặc điều chỉnh công đã xác nhận; bản ghi phải còn hạn, kỳ chưa khóa và chưa có yêu cầu đang mở.");
+                toast("Không có công đủ điều kiện trong khoảng ngày đã chọn. Chỉ bổ sung giờ ra sau khi ca kết thúc. Bản ghi phải còn hạn, kỳ chưa khóa và chưa có yêu cầu đang mở.");
                 return;
             }
             new MaterialAlertDialogBuilder(this).setTitle("Chọn bản ghi công cá nhân")
@@ -1715,32 +1824,68 @@ public class EmployeeActivity extends AppCompatActivity {
         return o;
     }
 
+    private String attendanceProposalLabel(JSONObject row) {
+        boolean missingIn = str(row, "actualStart").isEmpty();
+        boolean missingOut = str(row, "actualEnd").isEmpty();
+        if (missingIn && missingOut) return "Bổ sung check-in và check-out";
+        if (missingIn) return "Bổ sung check-in";
+        if (missingOut) return "Bổ sung check-out";
+        return "Yêu cầu điều chỉnh công";
+    }
+
+    private void addAttendanceProposalAction(LinearLayout box, JSONObject row) {
+        if (row.optBoolean("checkoutSupplementTooEarly")) {
+            button(box, attendanceProposalLabel(row), false, () -> {}).setEnabled(false);
+            box.addView(text("Ca còn trong giờ làm việc. Hãy check-out trực tiếp khi kết thúc làm việc.", 12, MUTED, false));
+        } else if (row.optBoolean("canRequest") && !"DA_XAC_NHAN".equals(str(row, "verificationStatus"))) {
+            button(box, attendanceProposalLabel(row), false,
+                    () -> fetch("/api/attendance-workspace/schedules/" + row.optLong("scheduleId") + "?mine=true",
+                            d -> attendanceProposal(d.getJSONObject("row"))));
+        }
+    }
+
     private void attendanceProposal(JSONObject r) {
         if("DA_XAC_NHAN".equals(str(r,"verificationStatus"))){toast("Công đã được xác nhận");return;}
+        if (r.optBoolean("checkoutSupplementTooEarly")) {
+            toast("Chỉ bổ sung check-out sau khi ca kết thúc. Hãy check-out trực tiếp.");
+            return;
+        }
         if (!r.optBoolean("canRequest")) {
             toast("Bản ghi không còn đủ điều kiện gửi yêu cầu.");
             return;
         }
         LinearLayout box = form();
-        boolean unrecorded = r.isNull("attendanceId");
+        boolean unrecorded = r.optLong("attendanceId") <= 0;
         boolean confirmed = str(r,"verificationStatus").equals("DA_XAC_NHAN");
         boolean missing = !unrecorded && !confirmed && !str(r,"actualStart").isEmpty() && str(r,"actualEnd").isEmpty();
+        boolean missingIn = str(r, "actualStart").isEmpty();
+        boolean missingOut = str(r, "actualEnd").isEmpty();
+        boolean supplement = missingIn || missingOut;
+        String requestLabel = attendanceProposalLabel(r);
+        if (supplement) {
+            box.addView(text("Loại yêu cầu", 13, INK, true));
+            Spinner type = new Spinner(this);
+            type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                    new String[] { requestLabel }));
+            box.addView(type);
+        }
         box.addView(text(
-                unrecorded ? "Bổ sung giờ vào và giờ ra thực tế cho lịch chưa có công. Không nhập giờ tương lai. Công chỉ được ghi sau khi duyệt." : missing ? "Bổ sung giờ ra còn thiếu. Giữ nguyên giờ vào đã ghi nhận."
-                        : "Đề xuất điều chỉnh công. Công gốc chỉ thay đổi sau khi được duyệt.",
+                unrecorded ? "Nhập giờ vào và giờ ra thực tế."
+                        : missing ? "Nhập giờ ra thực tế. Giờ vào đã ghi nhận được giữ nguyên."
+                        : missingIn && !missingOut ? "Nhập giờ vào thực tế. Giờ ra đã ghi nhận được giữ nguyên."
+                        : "Công gốc chỉ thay đổi sau khi được duyệt.",
                 13, MUTED, false));
         Spinner result = new Spinner(this);
         result.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[] { "Đi làm", "Vắng" }));
-        result.setSelection(str(r, "attendanceResult").equals("VANG") ? 1 : 0);
-        result.setEnabled(!missing && !unrecorded);
-        box.addView(result);
+        result.setSelection(!supplement && str(r, "attendanceResult").equals("VANG") ? 1 : 0);
+        if (!supplement) box.addView(result);
         DateField start = new DateField(box, "Giờ vào đề nghị", str(r, "actualStart"), missing),
-                end = new DateField(box, "Giờ ra đề nghị", str(r, "actualEnd"), false);
+                end = new DateField(box, "Giờ ra đề nghị", str(r, "actualEnd"), missingIn && !missingOut);
         TextInputEditText rests = input(box, "Phút nghỉ thực tế", String.valueOf(r.optInt("actualBreakMinutes")),
                 InputType.TYPE_CLASS_NUMBER),
                 reason = input(box, "Lý do *", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        dialog("Yêu cầu điều chỉnh công", box, "Gửi yêu cầu", d -> {
+        dialog(requestLabel, box, "Gửi yêu cầu", d -> {
             try {
                 if ((result.getSelectedItemPosition() == 0 && (start.value.isEmpty() || end.value.isEmpty()
                         || !LocalDateTime.parse(end.value).isAfter(LocalDateTime.parse(start.value))))
@@ -1923,18 +2068,10 @@ public class EmployeeActivity extends AppCompatActivity {
         info.addView(text("Bạn có thể cập nhật thông tin liên hệ. Thông tin nhân sự khác vui lòng liên hệ HR.", 12, MUTED, false));
         button(info, "Chỉnh sửa hồ sơ", true, this::editProfile);
         LinearLayout income = card("Lương và phúc lợi");
-        button(income, "Phiếu lương cá nhân đã công bố", false, () -> fetch("/api/me/payslips", data -> {
-            JSONArray rows = data.optJSONArray("items");
-            StringBuilder message = new StringBuilder();
-            if (rows != null)
-                for (int i = 0; i < rows.length(); i++) {
-                    JSONObject r = rows.getJSONObject(i);
-                    message.append(str(r, "payslipNumber")).append(" · ").append(str(r, "periodCode")).append("\n");
-                }
-            new MaterialAlertDialogBuilder(this).setTitle("Phiếu lương của tôi")
-                    .setMessage(message.length() == 0 ? "Chưa có phiếu lương đã công bố." : message.toString())
-                    .setPositiveButton("Đóng", null).show();
-        }));
+        button(income, "Phiếu lương cá nhân đã công bố", false, () -> {
+            section = "salary";
+            render();
+        });
         button(income, "Khoản lương / phụ cấp đã công bố", false, () -> fetch("/api/me/salary", data -> {
             JSONArray rows = data.optJSONArray("items");
             StringBuilder value = new StringBuilder();
@@ -1973,6 +2110,147 @@ public class EmployeeActivity extends AppCompatActivity {
                                 });
                             });
                         }).show());
+    }
+/**
+     * Màn hình tra cứu phiếu lương cá nhân của nhân viên trên Mobile
+     */
+    private void salary() {
+        title("Phiếu lương của tôi", "Tra cứu chi tiết thu nhập, các khoản khấu trừ và thực lĩnh.");
+        LinearLayout actions = card(null);
+        button(actions, "‹ Quay lại trang chủ", false, () -> {
+            section = "home";
+            render();
+        });
+
+        fetch("/api/payslips/directory", data -> {
+            JSONArray rows = data.optJSONArray("rows");
+            if (rows == null || rows.length() == 0) {
+                card(null).addView(text("Chưa có phiếu lương được công bố.", 14, MUTED, false));
+                return;
+            }
+
+            LinearLayout picker = card("Kỳ lương");
+            String[] labels = new String[rows.length()];
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                labels[i] = str(row, "periodCode") + " (v" + row.optInt("versionNo", 1) + ") · " + str(row, "payslipNumber");
+            }
+            Spinner periods = new Spinner(this);
+            ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            periods.setAdapter(adapter);
+            picker.addView(periods);
+            LinearLayout details = card(null);
+            periods.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {
+                    details.removeAllViews();
+                }
+
+                @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                    details.removeAllViews();
+                    JSONObject row = rows.optJSONObject(position);
+                    if (row == null) return;
+                    fetch("/api/payslips/" + row.optLong("payslipId"), slip -> {
+                        if (periods.getSelectedItemPosition() == position) showSalaryDetails(details, row, slip);
+                    });
+                }
+            });
+        });
+    }
+
+    private void showSalaryDetails(LinearLayout box, JSONObject row, JSONObject slip) throws Exception {
+        box.removeAllViews();
+        java.util.Locale locale = java.util.Locale.forLanguageTag("vi-VN");
+        java.text.NumberFormat money = java.text.NumberFormat.getIntegerInstance(locale);
+        java.text.NumberFormat days = java.text.NumberFormat.getNumberInstance(locale);
+        days.setMaximumFractionDigits(4);
+        box.addView(text("Phiếu lương kỳ " + str(slip, "periodCode"), 18, INK, true));
+        badge(box, "Đã công bố", "DA_XAC_NHAN");
+        salaryInfoRow(box, "Mã nhân viên", str(row, "employeeCode"),
+                "Họ và tên", str(row, "employeeName"));
+        salaryInfoRow(box, "Ngày công đi làm", salaryDays(slip, "actualWorkDays", days),
+                "Ngày công chuẩn", salaryDays(slip, "standardWorkDays", days));
+        String position = str(slip, "positionName");
+        line(box, "Chức vụ trong kỳ", position.isBlank() ? "Chưa có dữ liệu" : position);
+
+        double gross = slip.getDouble("totalGross");
+        salaryTotal(box, "Tổng thu nhập (Gross)", money.format(gross), 0xffedf5ff, INK);
+        salaryTotal(box, "Tổng khấu trừ", money.format(slip.getDouble("totalDeduction")), 0xfffff2ef, 0xffa12823);
+        salaryTotal(box, "Thực lĩnh (Net)", money.format(slip.getDouble("netSalary")), 0xffe7f5ed, 0xff126049);
+
+        JSONArray items = slip.optJSONArray("lines");
+        salaryItems(box, items, true, gross, money, locale);
+        salaryItems(box, items, false, gross, money, locale);
+    }
+
+    private void salaryInfoRow(LinearLayout box, String leftLabel, String leftValue,
+                               String rightLabel, String rightValue) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBaselineAligned(false);
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(0, -2, 1);
+        leftParams.setMarginEnd(dp(12));
+        row.addView(left, leftParams);
+        row.addView(right, new LinearLayout.LayoutParams(0, -2, 1));
+        line(left, leftLabel, leftValue);
+        line(right, rightLabel, rightValue);
+        box.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private String salaryDays(JSONObject slip, String key, java.text.NumberFormat format) {
+        return slip.isNull(key) ? "Chưa có dữ liệu" : format.format(slip.optDouble(key)) + " ngày";
+    }
+
+    private void salaryTotal(LinearLayout box, String label, String amount, int background, int color) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setBackground(rounded(background, 10));
+        tile.setPadding(dp(12), dp(9), dp(12), dp(9));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(8);
+        tile.addView(text(label, 12, color, true));
+        tile.addView(text(amount + " ₫", 18, color, true));
+        box.addView(tile, params);
+    }
+
+    private void salaryItems(LinearLayout box, JSONArray items, boolean income, double gross,
+                             java.text.NumberFormat money, java.util.Locale locale) throws Exception {
+        int color = income ? 0xff126049 : 0xffa12823;
+        TextView heading = text(income ? "Các khoản thu nhập" : "Các khoản trừ vào lương", 15, color, true);
+        heading.setPadding(0, dp(16), 0, dp(6));
+        box.addView(heading);
+        java.text.NumberFormat percent = java.text.NumberFormat.getPercentInstance(locale);
+        percent.setMaximumFractionDigits(2);
+        boolean found = false;
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            if (!(income ? "ADD" : "DEDUCT").equals(str(item, "direction"))) continue;
+            found = true;
+            double amount = item.getDouble("amount");
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setBaselineAligned(false);
+            TextView label = text(str(item, "name"), 13, INK, true);
+            TextView value = text((income ? "+" : "−") + money.format(amount) + " ₫", 15, color, true);
+            value.setGravity(android.view.Gravity.END);
+            LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1);
+            labelParams.setMarginEnd(dp(8));
+            row.addView(label, labelParams);
+            row.addView(value, new LinearLayout.LayoutParams(0, -2, 1));
+            box.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            String explanation = str(item, "explanation");
+            if (!explanation.isEmpty()) box.addView(text(explanation, 12, MUTED, false));
+            if (!income && gross > 0) {
+                box.addView(text("Tỷ trọng: " + percent.format(amount / gross) + " tổng thu nhập", 12, MUTED, false));
+            }
+            View spacer = new View(this);
+            box.addView(spacer, new LinearLayout.LayoutParams(1, dp(10)));
+        }
+        if (!found) box.addView(text("Không có khoản mục.", 12, MUTED, false));
     }
 
     private void editProfile() {
@@ -2092,6 +2370,7 @@ public class EmployeeActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         ++generation;
+        if(notifications!=null)notifications.destroy();
         executor.shutdownNow();
         super.onDestroy();
     }

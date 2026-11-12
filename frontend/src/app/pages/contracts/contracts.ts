@@ -2,6 +2,8 @@ import {MyEmployment} from '../../shared/my-employment';
 import {AuthService} from '../../services/auth.service';
 import {SearchAssistDirective} from '../../shared/search-assist.directive';
 import {ActivatedRoute} from '@angular/router';
+import { auditActionLabel } from '../../shared/audit-action-label';
+import type { ContractHistoryEntry } from '../../services/contract.service';
 import {ActionDialogService} from '../../shared/ui/action-dialog';
 import {EditFormDirective} from '../../shared/edit-form.directive';
 import {HrmNotice} from '../../shared/ui/notice';
@@ -120,6 +122,9 @@ export class ContractsPage implements OnInit {
   employeeId?: number;
   status?: ContractStatus;
   q = "";
+  from = "";
+  to = "";
+  dateRangeError = "";
 
   lifecycleMode: "renew" | "terminate" | null = null;
   lifecycleContract: ContractResponse | null = null;
@@ -169,6 +174,8 @@ export class ContractsPage implements OnInit {
       employeeId: this.employeeId ?? null,
       status: this.status ?? null,
       q: this.q.trim(),
+      from: this.from,
+      to: this.to,
     });
     const cached = this.contractPageCache.get(cacheKey);
 
@@ -186,7 +193,7 @@ export class ContractsPage implements OnInit {
     this.loading = true;
 
     this.listRequest = this.api
-      .search(page, this.employeeId, this.status, this.q)
+      .search(page, this.employeeId, this.status, this.q, this.from, this.to)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (result) => {
@@ -221,10 +228,17 @@ export class ContractsPage implements OnInit {
     this.warningRefreshKey++;
   }
 
-  search(employeeIdText: string, statusText: string, q: string): void {
+  search(employeeIdText: string, statusText: string, q: string, from: string, to: string): void {
+    this.dateRangeError = "";
+    if (from && to && from > to) {
+      this.dateRangeError = "Từ ngày phải nhỏ hơn hoặc bằng đến ngày.";
+      return;
+    }
     this.employeeId = employeeIdText ? Number(employeeIdText) : undefined;
     this.status = statusText ? (statusText as ContractStatus) : undefined;
     this.q = q;
+    this.from = from;
+    this.to = to;
     this.load(0); // đổi bộ lọc thì quay về trang đầu
   }
 
@@ -232,13 +246,20 @@ export class ContractsPage implements OnInit {
     employee: HTMLSelectElement,
     status: HTMLSelectElement,
     keyword: HTMLInputElement,
+    from: HTMLInputElement,
+    to: HTMLInputElement,
   ): void {
     employee.value = "";
     status.value = "";
     keyword.value = "";
+    from.value = "";
+    to.value = "";
     this.employeeId = undefined;
     this.status = undefined;
     this.q = "";
+    this.from = "";
+    this.to = "";
+    this.dateRangeError = "";
     this.load(0);
   }
 
@@ -289,6 +310,7 @@ export class ContractsPage implements OnInit {
 
     this.selectedId = id;
     this.selected = null;
+    this.loadContractHistory(id);
     this.detailError = "";
     this.detailLoading = true;
 
@@ -323,6 +345,31 @@ export class ContractsPage implements OnInit {
       });
   }
 
+  contractHistory: ContractHistoryEntry[] = [];
+  contractHistoryLoading = false;
+  contractHistoryError = "";
+  readonly auditActionLabel = auditActionLabel;
+  private contractHistoryRequest?: Subscription;
+
+  loadContractHistory(contractId: number): void {
+    this.contractHistoryRequest?.unsubscribe();
+    this.contractHistory = [];
+    this.contractHistoryError = "";
+    this.contractHistoryLoading = true;
+    this.contractHistoryRequest = this.api.history(contractId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (history) => {
+          this.contractHistory = history;
+          this.contractHistoryLoading = false;
+        },
+        error: (error: HttpErrorResponse) => {
+          this.contractHistoryError = this.readError(error, "Không tải được lịch sử thao tác hợp đồng.");
+          this.contractHistoryLoading = false;
+        },
+      });
+  }
+
   closeWorkspace(): void {
     if (this.saving || this.renewTypesLoading) return;
     this.cancelCreate();
@@ -335,6 +382,7 @@ export class ContractsPage implements OnInit {
     this.cancelLifecycle();
 
     this.detailRequest?.unsubscribe();
+    this.contractHistoryRequest?.unsubscribe();
     this.selectedId = null;
     this.selected = null;
     this.detailLoading = false;
@@ -609,12 +657,14 @@ export class ContractsPage implements OnInit {
   }
 
   //Phương thức chấm dứt
-  saveTerminate(event: Event): void {
+  private terminationConfirmationPending = false;
+
+  async saveTerminate(event: Event): Promise<void> {
     event.preventDefault();
 
     const contract = this.lifecycleContract;
 
-    if (!contract || this.lifecycleMode !== "terminate" || this.saving) {
+    if (!contract || this.lifecycleMode !== "terminate" || this.saving || this.terminationConfirmationPending) {
       return;
     }
 
@@ -648,6 +698,18 @@ export class ContractsPage implements OnInit {
       reasonType: selectedReason.value,
     };
 
+    const [year, month, day] = terminationDate.split("-");
+    this.terminationConfirmationPending = true;
+    let confirmed: boolean;
+    try {
+      confirmed = await this.actionDialogInPage.confirm(
+        `Bạn có chắc muốn chấm dứt hợp đồng ${contract.contractNumber}? Ngày cuối còn hiệu lực là ${day}/${month}/${year}. Loại chấm dứt: ${this.language.t(selectedReason.label)}.`,
+      );
+    } finally {
+      this.terminationConfirmationPending = false;
+    }
+    if (!confirmed || this.lifecycleContract !== contract || this.lifecycleMode !== "terminate" || this.saving) return;
+
     this.saving = true;
 
     this.api
@@ -660,6 +722,7 @@ export class ContractsPage implements OnInit {
           this.cancelLifecycle();
 
           this.selected = updated;
+          this.loadContractHistory(updated.contractId);
           this.resetSalaryRates();
           this.message = updated.status === "DA_KET_THUC"
             ? `Đã chấm dứt hồi tố; ngày cuối còn hiệu lực: ${updated.endDate}.`
