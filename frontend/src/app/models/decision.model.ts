@@ -33,6 +33,7 @@ export interface DecisionResponse {
 
 // Backend lấy issuedBy/approvedBy từ phiên đăng nhập; client không gửi các trường này.
 export interface DecisionRequest {
+  rewardCode?: string | null;
   employeeId: number;
   decisionNumber: string;
   decisionType: DecisionType;

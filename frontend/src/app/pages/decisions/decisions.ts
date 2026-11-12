@@ -49,6 +49,33 @@ export class DecisionsPage implements OnInit {
  private actionDialogInPage=inject(ActionDialogService);
 
   private api = inject(DecisionService);
+  rewardLevels: { code: string; label: string; amount: number }[] = [];
+  rewardLoading = false;
+  rewardLoadError = false;
+
+  get paidReward(): boolean {
+    return this.form.decisionType === 'KHEN_THUONG' && this.form.payrollEffect === 'ADD';
+  }
+
+  get savedRewardAmount(): number | null {
+    return this.editing?.decisionType === 'KHEN_THUONG' && this.editing.payrollEffect === 'ADD'
+      ? this.editing.amount : null;
+  }
+
+  get rewardAmount(): number | null {
+    return this.form.rewardCode
+      ? this.rewardLevels.find(level => level.code === this.form.rewardCode)?.amount ?? null
+      : this.savedRewardAmount;
+  }
+
+  loadRewardLevels(): void {
+    this.rewardLoading = true;
+    this.rewardLoadError = false;
+    this.api.rewardLevels().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: levels => { this.rewardLevels = levels; this.rewardLoading = false; },
+      error: () => { this.rewardLoading = false; this.rewardLoadError = true; },
+    });
+  }
   private periodsApi = inject(AllowanceService);
   private personnel = inject(EmployeeService);
   private destroyRef = inject(DestroyRef);
@@ -232,6 +259,7 @@ export class DecisionsPage implements OnInit {
       employeeId: 0,
       decisionNumber: '',
       decisionType: 'KHEN_THUONG',
+      rewardCode: null,
       content: '',
       issuedDate: '',
       payrollEffect: 'NONE',
@@ -249,6 +277,7 @@ export class DecisionsPage implements OnInit {
     this.error = '';
     this.message = '';
     this.showForm = true;
+    this.loadRewardLevels();
   }
 
   openEdit(row: DecisionResponse): void {
@@ -260,6 +289,7 @@ export class DecisionsPage implements OnInit {
       employeeId: row.employeeId,
       decisionNumber: row.decisionNumber,
       decisionType: row.decisionType,
+      rewardCode: null,
       content: row.content,
       issuedDate: row.issuedDate,
       payrollEffect: row.payrollEffect,
@@ -271,6 +301,7 @@ export class DecisionsPage implements OnInit {
     this.error = '';
     this.message = '';
     this.showForm = true;
+    if (row.decisionType === 'KHEN_THUONG') this.loadRewardLevels();
   }
 
   cancelForm(): void {
@@ -281,6 +312,7 @@ export class DecisionsPage implements OnInit {
   }
 
   onEffectChange(): void {
+    if (!this.paidReward) this.form.rewardCode = null;
     if (this.form.payrollEffect === 'NONE') {
       this.form.amount = null;
       this.form.applyDate = null;
@@ -298,7 +330,8 @@ export class DecisionsPage implements OnInit {
       content: form.content.trim(),
       issuedDate: form.issuedDate,
       payrollEffect: form.payrollEffect,
-      amount: form.payrollEffect === 'NONE' ? null : (form.amount === null ? null : Number(form.amount)),
+      amount: form.payrollEffect === 'NONE' || this.paidReward ? null : (form.amount === null ? null : Number(form.amount)),
+      rewardCode: this.paidReward ? form.rewardCode || null : null,
       applyDate: form.payrollEffect === 'NONE' ? null : (form.applyDate || null),
       reason: form.reason.trim(),
       disciplineForm: form.disciplineForm, violationDate: form.violationDate, salaryIncreaseDelayMonths: form.salaryIncreaseDelayMonths,
@@ -337,7 +370,11 @@ export class DecisionsPage implements OnInit {
       return;
     }
     if (body.payrollEffect !== 'NONE') {
-      if (!/^\d{1,15}(\.\d{1,4})?$/.test(amountText) || body.amount === null || !(body.amount > 0)) {
+      if (this.paidReward && this.rewardAmount === null) {
+        this.error = 'Vui lòng chọn hạng thưởng đã được cấu hình.';
+        return;
+      }
+      if (!this.paidReward && (!/^\d{1,15}(\.\d{1,4})?$/.test(amountText) || body.amount === null || !(body.amount > 0))) {
         this.error = 'Số tiền phải lớn hơn 0, tối đa 15 chữ số nguyên và 4 chữ số thập phân.';
         return;
       }

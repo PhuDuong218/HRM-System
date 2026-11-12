@@ -54,6 +54,23 @@ class EmployeeDecisionServiceTest {
             status(400,()->service.create(new DecisionRequest(1L,"NEW",DecisionType.BOI_THUONG,"Test",TODAY,DecisionPayrollEffect.DEDUCT,amount,TODAY,"Test",null,null,null)));
         status(400,()->service.create(new DecisionRequest(1L,"NEW",DecisionType.BOI_THUONG,"Test",TODAY,DecisionPayrollEffect.DEDUCT,money("1"),null,"Test",null,null,null)));
     }
+    @Test void rewardAmountComesFromConfiguredLevel() {
+        var policy = new DecisionPayrollPolicy("TEST-ONLY-v1");
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(policy, "configureRewards", "INITIATIVE=500000");
+        var numbers = mock(DecisionNumberService.class);
+        when(numbers.next(DecisionType.KHEN_THUONG)).thenReturn("KT-000001");
+        var configured = new EmployeeDecisionService(repo, employees, actors, audit, history, policy, CLOCK, numbers);
+
+        status(400, () -> configured.create(reward("INITIATIVE", money("0.0087"))));
+        status(400, () -> configured.create(reward("UNKNOWN", null)));
+        verify(repo, never()).saveAndFlush(any());
+        assertEquals(money("500000"), configured.create(reward("INITIATIVE", null)).amount());
+    }
+
+    private DecisionRequest reward(String code, java.math.BigDecimal amount) {
+        return new DecisionRequest(1L, null, DecisionType.KHEN_THUONG, "Test", TODAY,
+                DecisionPayrollEffect.ADD, amount, TODAY, "Test", null, null, null, code);
+    }
     EmployeeDecisionRepository repo;EmployeeRepository employees;DecisionActorProvider actors;DecisionAuditService audit;PayrollHistoryGuard history;EmployeeDecisionService service;EmployeeDecision row;
     @BeforeEach void setup(){repo=mock(EmployeeDecisionRepository.class);employees=mock(EmployeeRepository.class);actors=mock(DecisionActorProvider.class);audit=mock(DecisionAuditService.class);history=mock(PayrollHistoryGuard.class);row=decision(3,DecisionPayrollEffect.ADD);when(employees.findByIdForUpdate(1L)).thenReturn(Optional.of(row.getEmployee()));when(actors.requireManager()).thenReturn(new DecisionActor(20L,200L));when(repo.findById(3L)).thenReturn(Optional.of(row));when(repo.findEmployeeIdById(3L)).thenReturn(Optional.of(1L));when(repo.findByIdForUpdate(3L)).thenReturn(Optional.of(row));when(repo.saveAndFlush(any())).thenAnswer(x->{var d=(EmployeeDecision)x.getArgument(0);if(d.getDecisionId()==null)id(d,"decisionId",4);return d;});service=service("TEST-ONLY-v1");}
     EmployeeDecisionService service(String version){var numbers=mock(DecisionNumberService.class);when(numbers.next(any())).thenAnswer(call->switch((DecisionType)call.getArgument(0)){case KHEN_THUONG->"KT-000001";case KY_LUAT->"KL-000001";case BOI_THUONG->"BT-000001";});return new EmployeeDecisionService(repo,employees,actors,audit,history,new DecisionPayrollPolicy(version),CLOCK,numbers);}

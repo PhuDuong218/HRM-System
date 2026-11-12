@@ -124,14 +124,21 @@ public class EmployeeService {
             Long positionId,
             int page,
             int size) {
+        return searchEmployees(keyword, status, departmentId, positionId, null, page, size);
+    }
+
+    public Page<EmployeeDTO> searchEmployees(
+            String keyword, EmploymentStatus status, Long departmentId, Long positionId,
+            Long employeeId, int page, int size) {
         LocalDate asOf = businessToday();
         String searchKeyword = "%" + (keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT)) + "%";
         Pageable pageable = PagingUtils.create(page, size, Sort.by(Sort.Direction.DESC, "employeeId"));
         Page<Employee> employees;
         var readScope=personnelScope==null?null:personnelScope.readableEmployees();
-        if(keyword!=null&&!keyword.isBlank()) {
+        if(employeeId!=null || (keyword!=null&&!keyword.isBlank())) {
         var candidates = readScope!=null ? employeeRepository.searchEmployeesScoped("%",status,departmentId,positionId,asOf,readScope,org.springframework.data.domain.Pageable.unpaged(pageable.getSort())) : employeeRepository.searchEmployees("%",status,departmentId,positionId,asOf,org.springframework.data.domain.Pageable.unpaged(pageable.getSort()));
-            var matched=candidates.getContent().stream().filter(e->com.hrm.util.PersonnelSearch.matches(keyword,e.getFullName(),e.getEmployeeCode())).toList();
+            var matched=candidates.getContent().stream().filter(e->employeeId==null || employeeId.equals(e.getEmployeeId()))
+                    .filter(e->keyword==null || keyword.isBlank() || com.hrm.util.PersonnelSearch.matches(keyword,e.getFullName(),e.getEmployeeCode())).toList();
             employees=com.hrm.util.PersonnelSearch.page(matched,page,size);
         } else {
         employees = readScope!=null ? employeeRepository.searchEmployeesScoped(searchKeyword,status,departmentId,positionId,asOf,readScope,pageable) : employeeRepository.searchEmployees(searchKeyword,status,departmentId,positionId,asOf,pageable);
