@@ -87,7 +87,8 @@ export class OverviewPage implements OnInit {
     const day = this.today;
     const from = focus === 'movement' || focus === 'trend' ? (this.months[0] ? this.months[0].month + '-01' : day) : day;
     if (tab === 'payroll' && this.payroll) {
-      return { tab, focus, from: this.payroll.periodStart, to: this.payroll.periodEnd, grouping: 'month' };
+      const year = this.payroll.periodStart.slice(0, 4);
+      return { tab, focus, from: `${year}-01-01`, to: `${year}-12-31`, grouping: 'month' };
     }
     if (focus === 'movement' || focus === 'trend' || focus === 'daily') {
       return { tab, focus, from, to: day };

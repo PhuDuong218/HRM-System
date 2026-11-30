@@ -18,6 +18,7 @@ import static com.hrm.dto.WorkTimeDTOs.*;
 @RequestMapping("/api/management/schedules")
 @ConditionalOnProperty(prefix = "hrm.task", name = "api-enabled", havingValue = "true", matchIfMissing = false)
 public class WorkScheduleController {
+    @SuppressWarnings("unused")
     private final WorkScheduleService schedules;
     private final DetailedWorkTimeService detailed;
     private final ScheduleQueryService queries;

@@ -26,6 +26,7 @@ public class AllowanceCalculationService {
     private final SalaryRateService salaryRates;
     private final String periodPolicy;
     private final String policyVersion;
+    private PayrollExecutionService payrollExecutionService;
 
     public AllowanceCalculationService(EmployeeRepository employees, EmployeeAllowanceRepository allowances,
             AllowancePeriodReader periods, AllowanceWorkSource workSource, SalaryRateService salaryRates,
@@ -38,6 +39,12 @@ public class AllowanceCalculationService {
         this.salaryRates = salaryRates;
         this.periodPolicy = periodPolicy;
         this.policyVersion = policyVersion;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    public void setPayrollExecutionService(PayrollExecutionService payrollExecutionService) {
+        this.payrollExecutionService = payrollExecutionService;
     }
 
     @Transactional
@@ -53,6 +60,9 @@ public class AllowanceCalculationService {
         var employee = employees.findByIdForUpdate(employeeId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không có nhân viên"));
         var period = periods.get(periodId);
+        if (payrollExecutionService != null) {
+            payrollExecutionService.ensureSeniorityAllowancesSynced(period.to());
+        }
         if (period.to().isBefore(period.from()) || ChronoUnit.DAYS.between(period.from(), period.to()) > 365) {
             throw bad("Kỳ tính phải từ 1 đến 366 ngày");
         }

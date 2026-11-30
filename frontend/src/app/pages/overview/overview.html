@@ -166,6 +166,10 @@
                 @if (deductionShare !== null) { <small>{{ number(deductionShare) }}%</small> }
               </span>
             </li>
+            <li>
+              <span class="legend-dot" style="background:#0ea5e9" aria-hidden="true"></span>
+              <span>Phụ cấp<strong>{{ money(batch.totals.allowances) }}</strong></span>
+            </li>
           </ul>
         </div>
       } @else { <p class="chart-state">Chưa có kỳ lương đã chốt.</p> }

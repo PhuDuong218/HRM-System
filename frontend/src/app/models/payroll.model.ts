@@ -179,6 +179,8 @@ export interface EmployeePayrollHistoryItem {
   positionName: string;
   actualWorkDays: number;
   overtimeHours: number;
+  totalAllowance?: number;
+  seniorityAllowance?: number;
   totalGross: number;
   totalDeduction: number;
   netSalary: number;

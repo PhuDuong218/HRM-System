@@ -109,6 +109,8 @@ public final class PayrollEnhancementDTOs {
             String positionName,
             BigDecimal actualWorkDays,
             BigDecimal overtimeHours,
+            BigDecimal totalAllowance,
+            BigDecimal seniorityAllowance,
             BigDecimal totalGross,
             BigDecimal totalDeduction,
             BigDecimal netSalary,

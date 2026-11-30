@@ -25,13 +25,16 @@ public class PayrollStatisticsService {
 
     private final PayrollStatisticsRepository repository;
     @org.springframework.beans.factory.annotation.Autowired private HrScopedReportService hrReports;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private PayrollExecutionService payrollExecutionService;
 
     public PayrollStatisticsService(PayrollStatisticsRepository repository) {
         this.repository = repository;
     }
 
     @PreAuthorize(VIEW_AUTHORIZATION)
-    @Transactional(readOnly = true)
+    @Transactional
     public PayrollStatisticsResponse summarize(LocalDate fromDate, LocalDate toDate) {
         if (fromDate == null || toDate == null) {
             throw new IllegalArgumentException("fromDate và toDate là bắt buộc");
@@ -42,6 +45,10 @@ public class PayrollStatisticsService {
         // Match the stored first/last dates used by payroll closing; do not shift the last day.
         if (fromDate.getYear() < 1 || toDate.isAfter(LAST_REPORT_DATE)) {
             throw new IllegalArgumentException("Kỳ báo cáo phải nằm từ 0001-01-01 đến 9999-12-31");
+        }
+
+        if (payrollExecutionService != null) {
+            payrollExecutionService.upgradeAllLegacyBatchesIfNeeded();
         }
 
         if (PersonnelScopeService.isHr()) return hrReports.payroll(fromDate, toDate);

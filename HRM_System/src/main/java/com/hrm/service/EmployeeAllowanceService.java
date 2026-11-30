@@ -31,6 +31,7 @@ public class EmployeeAllowanceService {
     private final Clock clock;
     @PersistenceContext
     private EntityManager em;
+    private PayrollExecutionService payrollExecutionService;
 
     public EmployeeAllowanceService(EmployeeAllowanceRepository allowances, AllowanceTypeRepository types,
             EmployeeRepository employees, BusinessAuditService audit, PayrollHistoryGuard guard, Clock clock) {
@@ -42,9 +43,19 @@ public class EmployeeAllowanceService {
         this.clock = clock;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    public void setPayrollExecutionService(PayrollExecutionService payrollExecutionService) {
+        this.payrollExecutionService = payrollExecutionService;
+    }
+
+    @Transactional
     public List<EmployeeAllowanceResponse> list(Long employeeId) {
         if (!employees.existsById(employeeId))
             throw missing();
+        if (payrollExecutionService != null) {
+            payrollExecutionService.ensureSeniorityAllowancesSynced(LocalDate.now(clock));
+        }
         return allowances.findByEmployee_EmployeeIdOrderByEffectiveFromAsc(employeeId).stream().map(this::dto).toList();
     }
 

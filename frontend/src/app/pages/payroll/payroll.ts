@@ -5,6 +5,8 @@ import { RouterLink } from '@angular/router';
 import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { PayrollService } from '../../services/payroll.service';
+import { AllowanceService } from '../../services/allowance.service';
+import { AllowanceTypeResponse } from '../../models/allowance.model';
 import { Pagination } from '../../shared/pagination';
 import { HrmNotice } from '../../shared/ui/notice';
 import {
@@ -29,6 +31,7 @@ import {
 })
 export class PayrollPage implements OnInit {
   private payrollService = inject(PayrollService);
+  private allowanceService = inject(AllowanceService);
 
   activeTab: 'batch' | 'allowances' | 'employee-history' | 'department-summary' | 'rules' = 'batch';
   showGuide = true;
@@ -46,10 +49,12 @@ export class PayrollPage implements OnInit {
   selectedWorkDetail: EmployeePayrollWorkDetail | null = null;
   loadingWorkDetail = false;
 
-  // 2. Phụ cấp theo tháng & phòng ban (kèm bộ lọc Năm, Quý, Nhân viên & Subform tại chỗ)
+  // 2. Phụ cấp theo tháng & phòng ban (kèm bộ lọc Năm, Quý, Loại phụ cấp, Nhân viên & Subform tại chỗ)
   departments: Array<{ departmentId: number; departmentCode: string; departmentName: string }> = [];
+  allowanceCatalogTypes: AllowanceTypeResponse[] = [];
   allowanceOverview: PeriodAllowanceOverview | null = null;
   selectedAllowanceDeptId: number | null = null;
+  selectedAllowanceTypeCode = '';
   allowanceYear: number | null = null;
   allowanceQuarter: number | null = null;
   allowancePeriodMode: number | 'ALL' = 'ALL';
@@ -108,7 +113,15 @@ export class PayrollPage implements OnInit {
 
   ngOnInit(): void {
     this.loadDepartments();
+    this.loadAllowanceCatalogTypes();
     this.loadPeriods();
+  }
+
+  loadAllowanceCatalogTypes(): void {
+    this.allowanceService.types().subscribe({
+      next: (list) => (this.allowanceCatalogTypes = list || []),
+      error: () => (this.allowanceCatalogTypes = [])
+    });
   }
 
   loadDepartments(): void {
@@ -581,6 +594,7 @@ export class PayrollPage implements OnInit {
     this.allowanceYear = null;
     this.allowanceQuarter = null;
     this.selectedAllowanceDeptId = null;
+    this.selectedAllowanceTypeCode = '';
     this.allowanceEmployeeCode = '';
     this.allowanceKeyword = '';
     this.allowanceMonthsNotice = '';
@@ -1059,6 +1073,8 @@ export class PayrollPage implements OnInit {
             : r.batchStatus === 'DA_CHOT'
               ? 'Đã chốt'
               : 'Đang nháp';
+        const allowAmt = Number(r.totalAllowance || 0);
+        const senAmt = Number(r.seniorityAllowance || 0);
         return `<tr>
           <td class="tc">${idx + 1}</td>
           <td class="tc fw">${esc(r.periodCode)}</td>
@@ -1068,6 +1084,7 @@ export class PayrollPage implements OnInit {
           <td class="fw">${esc(r.fullName)}</td>
           <td>${esc(r.departmentName)}<br><span class="muted">${esc(r.positionName)}</span></td>
           <td class="tc">${r.actualWorkDays} công${r.overtimeHours > 0 ? `<br><span class="ot">+${r.overtimeHours}h OT</span>` : ''}</td>
+          <td class="tr mono">${fmt(allowAmt)} đ${senAmt > 0 ? `<br><span class="ot">🎖️ TN: +${fmt(senAmt)} đ</span>` : ''}</td>
           <td class="tr mono">${fmt(r.totalGross)} đ</td>
           <td class="tr mono ded">-${fmt(r.totalDeduction)} đ</td>
           <td class="tr mono net">${fmt(r.netSalary)} đ</td>
@@ -1090,7 +1107,7 @@ export class PayrollPage implements OnInit {
     .header h1 { margin: 0 0 4px 0; font-size: 19px; color: #004581; letter-spacing: 0.3px; }
     .header p { margin: 0; color: #475569; font-size: 12.5px; }
     .meta-box { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 14px; font-size: 12.5px; }
-    .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+    .summary-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
     .stat { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #fff; }
     .stat small { display: block; color: #64748b; font-size: 11px; text-transform: uppercase; font-weight: 700; margin-bottom: 3px; }
     .stat strong { font-size: 15px; }
@@ -1134,6 +1151,7 @@ export class PayrollPage implements OnInit {
 
   <div class="summary-grid">
     <div class="stat"><small>Số bản ghi trong báo cáo</small><strong>${rows.length} bản ghi</strong></div>
+    <div class="stat"><small>Tổng phụ cấp</small><strong style="color:#0284c7;">+${fmt(this.historyTotalAllowance)} đ</strong></div>
     <div class="stat"><small>Tổng thu nhập (Gross)</small><strong style="color:#004581;">${fmt(this.historyTotalGross)} đ</strong></div>
     <div class="stat"><small>Tổng khấu trừ &amp; phạt</small><strong style="color:#b91c1c;">-${fmt(this.historyTotalDeduction)} đ</strong></div>
     <div class="stat"><small>Tổng thực lĩnh (Net)</small><strong style="color:#15803d;">${fmt(this.historyTotalNet)} đ</strong></div>
@@ -1143,16 +1161,17 @@ export class PayrollPage implements OnInit {
     <thead>
       <tr>
         <th class="tc" style="width:36px;">STT</th>
-        <th class="tc" style="width:74px;">Kỳ lương</th>
-        <th class="tc" style="width:46px;">Đợt</th>
-        <th class="tc" style="width:86px;">Trạng thái</th>
-        <th style="width:82px;">Mã NV</th>
+        <th class="tc" style="width:70px;">Kỳ lương</th>
+        <th class="tc" style="width:42px;">Đợt</th>
+        <th class="tc" style="width:82px;">Trạng thái</th>
+        <th style="width:78px;">Mã NV</th>
         <th>Họ và tên nhân viên</th>
         <th>Phòng ban / Chức vụ</th>
-        <th class="tc" style="width:86px;">Công / OT</th>
-        <th class="tr" style="width:118px;">Tổng Gross</th>
-        <th class="tr" style="width:112px;">Khấu trừ</th>
-        <th class="tr" style="width:124px;">Thực lĩnh (Net)</th>
+        <th class="tc" style="width:80px;">Công / OT</th>
+        <th class="tr" style="width:118px;">Phụ cấp</th>
+        <th class="tr" style="width:112px;">Tổng Gross</th>
+        <th class="tr" style="width:106px;">Khấu trừ</th>
+        <th class="tr" style="width:118px;">Thực lĩnh (Net)</th>
       </tr>
     </thead>
     <tbody>
@@ -1160,6 +1179,7 @@ export class PayrollPage implements OnInit {
       <tr class="total-row">
         <td colspan="7" class="tr">TỔNG CỘNG (${rows.length} bản ghi):</td>
         <td class="tc">${Number(totalDays.toFixed(2))} công${totalOt > 0 ? `<br><span class="ot">+${Number(totalOt.toFixed(2))}h OT</span>` : ''}</td>
+        <td class="tr mono">+${fmt(this.historyTotalAllowance)} đ</td>
         <td class="tr mono">${fmt(this.historyTotalGross)} đ</td>
         <td class="tr mono ded">-${fmt(this.historyTotalDeduction)} đ</td>
         <td class="tr mono net">${fmt(this.historyTotalNet)} đ</td>
@@ -1347,6 +1367,24 @@ export class PayrollPage implements OnInit {
     return Array.from(years).sort((a, b) => b - a);
   }
 
+  get allowanceTypeOptions(): Array<{ typeCode: string; typeName: string }> {
+    const map = new Map<string, { typeCode: string; typeName: string }>();
+    for (const t of this.allowanceCatalogTypes || []) {
+      if (t.typeCode && !map.has(t.typeCode)) {
+        map.set(t.typeCode, { typeCode: t.typeCode, typeName: t.typeName });
+      }
+    }
+    for (const it of this.allowanceOverview?.items || []) {
+      if (it.allowanceCode && !map.has(it.allowanceCode)) {
+        map.set(it.allowanceCode, {
+          typeCode: it.allowanceCode,
+          typeName: it.allowanceName || it.allowanceCode
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.typeName.localeCompare(b.typeName));
+  }
+
   get allowanceEmployeeOptions(): Array<{ employeeCode: string; fullName: string; departmentName: string }> {
     const map = new Map<string, { employeeCode: string; fullName: string; departmentName: string }>();
     for (const it of this.allowanceOverview?.items || []) {
@@ -1363,6 +1401,9 @@ export class PayrollPage implements OnInit {
 
   get filteredAllowanceItems(): PeriodAllowanceItem[] {
     let list = this.allowanceOverview?.items || [];
+    if (this.selectedAllowanceTypeCode) {
+      list = list.filter((it) => it.allowanceCode === this.selectedAllowanceTypeCode);
+    }
     if (this.allowanceEmployeeCode) {
       list = list.filter((it) => it.employeeCode === this.allowanceEmployeeCode);
     }
@@ -1373,6 +1414,7 @@ export class PayrollPage implements OnInit {
           (it.employeeCode || '').toLowerCase().includes(kw) ||
           (it.fullName || '').toLowerCase().includes(kw) ||
           (it.allowanceName || '').toLowerCase().includes(kw) ||
+          (it.allowanceCode || '').toLowerCase().includes(kw) ||
           (it.departmentName || '').toLowerCase().includes(kw)
       );
     }
@@ -1461,6 +1503,20 @@ export class PayrollPage implements OnInit {
 
   get totalNet(): number {
     return this.details.reduce((sum, item) => sum + (item.netSalary || 0), 0);
+  }
+
+  get historyTotalAllowance(): number {
+    return this.historyRows.reduce((s, r) => s + (r.totalAllowance || 0), 0);
+  }
+
+  get historyTotalSeniorityAllowance(): number {
+    return this.historyRows.reduce((s, r) => s + (r.seniorityAllowance || 0), 0);
+  }
+
+  get filteredSeniorityAllowanceTotal(): number {
+    return this.filteredAllowanceItems
+      .filter((it) => (it.allowanceCode || '').includes('THAM_NIEN') || (it.allowanceName || '').toLowerCase().includes('thâm niên'))
+      .reduce((s, it) => s + (it.estimatedPeriodAmount || 0), 0);
   }
 
   get historyTotalGross(): number {

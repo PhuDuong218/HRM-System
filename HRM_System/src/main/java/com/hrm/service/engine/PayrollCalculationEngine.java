@@ -178,6 +178,8 @@ public class PayrollCalculationEngine {
                         || code.contains("MEAL") || code.contains("AN_CA") || code.contains("TIEN_AN")
                         || nameLower.contains("ăn trưa") || nameLower.contains("cơm trưa")
                         || nameLower.contains("ăn ca") || nameLower.contains("tiền ăn");
+                boolean isSeniority = code.contains("THAM_NIEN") || code.contains("SENIORITY")
+                        || nameLower.contains("thâm niên");
 
                 BigDecimal calculatedAllowance;
                 StringBuilder note = new StringBuilder(name);
@@ -191,11 +193,15 @@ public class PayrollCalculationEngine {
                             .setScale(PayrollConstants.MONEY_DECIMAL_SCALE, PayrollConstants.DEFAULT_ROUNDING_MODE);
                 } else {
                     calculatedAllowance = rawAmt.setScale(PayrollConstants.MONEY_DECIMAL_SCALE, PayrollConstants.DEFAULT_ROUNDING_MODE);
-                    note.append(" (Định mức theo kỳ lương");
-                    if (isLunch) {
-                        note.append("; miễn thuế TNCN tối đa 730.000 đ/tháng");
+                    if (isSeniority) {
+                        note.append(" (Chính sách thâm niên theo số năm công tác: 1 năm 500k, 2 năm 800k, 3–4 năm 1.2tr, ≥5 năm 1.5tr + 300k/năm; tính đóng BHXH & chịu thuế TNCN)");
+                    } else {
+                        note.append(" (Định mức theo kỳ lương");
+                        if (isLunch) {
+                            note.append("; miễn thuế TNCN tối đa 730.000 đ/tháng");
+                        }
+                        note.append(")");
                     }
-                    note.append(")");
                 }
 
                 if (isLunch && forfeitedLunchDays > 0) {

@@ -46,8 +46,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping({ "/payroll-batches", "/api/payroll-batches" })
@@ -121,7 +119,7 @@ public class PayrollBatchController {
             return ResponseEntity.notFound().build();
         }
         PayrollBatchDTO current = list.stream()
-                .max(Comparator.comparingInt(PayrollBatchDTO::getVersionNo))
+                .max(Comparator.comparingInt(b -> b.getVersionNo()))
                 .orElse(list.get(0));
         return ResponseEntity.ok(current);
     }
@@ -267,8 +265,12 @@ public class PayrollBatchController {
 
         Set<Long> empIds = new HashSet<>(pendingIds);
         details.forEach(detail -> empIds.add(detail.getEmployeeId()));
-        Map<Long, Employee> employeeMap = employeeRepository.findAllById(empIds).stream()
-                .collect(Collectors.toMap(Employee::getEmployeeId, Function.identity()));
+        Map<Long, Employee> employeeMap = new HashMap<>();
+        for (Employee emp : employeeRepository.findAllById(empIds)) {
+            if (emp != null && emp.getEmployeeId() != null) {
+                employeeMap.put(emp.getEmployeeId(), emp);
+            }
+        }
 
         // Tải thêm thông tin phòng ban, lương cơ bản và payslip_id từ CSDL (nếu có JdbcTemplate)
         Map<Long, String> deptByEmp = new HashMap<>();
@@ -321,12 +323,20 @@ public class PayrollBatchController {
             }, batchId);
         }
 
-        List<Long> allDetailIds = details.stream().map(PayrollDetail::getPayrollDetailId).toList();
-        Map<Long, List<PayrollLine>> linesByDetailId = allDetailIds.isEmpty()
-                ? Map.of()
-                : lineRepository.findByPayrollDetailIdInOrderByPayrollDetailIdAscLineNoAsc(allDetailIds)
-                        .stream()
-                        .collect(Collectors.groupingBy(PayrollLine::getPayrollDetailId));
+        List<Long> allDetailIds = new ArrayList<>(details.size());
+        for (PayrollDetail pd : details) {
+            if (pd.getPayrollDetailId() != null) {
+                allDetailIds.add(pd.getPayrollDetailId());
+            }
+        }
+        Map<Long, List<PayrollLine>> linesByDetailId = new HashMap<>();
+        if (!allDetailIds.isEmpty()) {
+            for (PayrollLine pl : lineRepository.findByPayrollDetailIdInOrderByPayrollDetailIdAscLineNoAsc(allDetailIds)) {
+                if (pl != null && pl.getPayrollDetailId() != null) {
+                    linesByDetailId.computeIfAbsent(pl.getPayrollDetailId(), k -> new ArrayList<>()).add(pl);
+                }
+            }
+        }
 
         for (PayrollDetail d : details) {
             if (allowedEmployees != null && !allowedEmployees.contains(d.getEmployeeId())) {
@@ -361,6 +371,9 @@ public class PayrollBatchController {
             List<PayrollDetailViewDTO.PayrollLineDTO> lineDTOs = new ArrayList<>();
 
             for (PayrollLine l : lines) {
+                if (l.getAmount() == null || l.getAmount().signum() == 0) {
+                    continue;
+                }
                 if ("LUONG_CONG".equalsIgnoreCase(l.getComponentCodeSnapshot()) && l.getQuantity() != null) {
                     workDays = l.getQuantity();
                 }

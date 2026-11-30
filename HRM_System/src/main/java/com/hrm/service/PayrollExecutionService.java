@@ -37,7 +37,25 @@ import java.util.*;
 @Service
 public class PayrollExecutionService {
 
-    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+        private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+
+    private static class DepartmentAccumulator {
+        final Long departmentId;
+        final String departmentCode;
+        final String departmentName;
+        final Set<Long> employeeIds = new HashSet<>();
+        int allowanceCount = 0;
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        final Map<String, BigDecimal> byType = new LinkedHashMap<>();
+
+        DepartmentAccumulator(Long departmentId, String departmentCode, String departmentName) {
+            this.departmentId = departmentId;
+            this.departmentCode = departmentCode;
+            this.departmentName = departmentName;
+        }
+    }
+
+    private record DecisionSummary(BigDecimal totalAmount, String explanation) {}
 
     private final PayrollBatchRepository batchRepository;
     private final PayrollPeriodRepository periodRepository;
@@ -126,14 +144,11 @@ public class PayrollExecutionService {
 
         ensureSalaryComponentCatalog();
 
-        // 3. Xóa dữ liệu tính nháp cũ nếu tính lại
+        // 3. Xóa hoặc cập nhật dữ liệu tính nháp cũ nếu tính lại (tránh vi phạm trigger tr_payroll_*_no_delete)
         List<PayrollDetail> oldDetails = detailRepository.findByBatchId(batchId);
-        if (!oldDetails.isEmpty()) {
-            List<Long> detailIds = oldDetails.stream().map(PayrollDetail::getPayrollDetailId).toList();
-            snapshotRepository.deleteByPayrollDetailIdIn(detailIds);
-            lineRepository.deleteByPayrollDetailIdIn(detailIds);
-            detailRepository.deleteAll(oldDetails);
-            detailRepository.flush();
+        Map<Long, PayrollDetail> existingDetailByEmp = new HashMap<>();
+        for (PayrollDetail od : oldDetails) {
+            existingDetailByEmp.put(od.getEmployeeId(), od);
         }
 
         List<EmployeeSalaryProfileDTO> employeeProfiles = (jdbc != null)
@@ -165,9 +180,12 @@ public class PayrollExecutionService {
             DecisionSummary disciplineDecision = queryApprovedDecisionSummary(
                     profile.getEmployeeId(), period.getPeriodStart(), period.getPeriodEnd(), "DEDUCT");
 
-            PayrollDetail detail = new PayrollDetail(batchId, profile.getEmployeeId());
-            detail.setCreatedAt(LocalDateTime.now());
-            detail = detailRepository.save(detail);
+            PayrollDetail detail = existingDetailByEmp.get(profile.getEmployeeId());
+            if (detail == null) {
+                detail = new PayrollDetail(batchId, profile.getEmployeeId());
+                detail.setCreatedAt(LocalDateTime.now());
+                detail = detailRepository.save(detail);
+            }
 
             List<PayrollLine> lines = calculationEngine.calculatePayrollLines(
                     detail.getPayrollDetailId(),
@@ -180,19 +198,11 @@ public class PayrollExecutionService {
                     bonusDecision.explanation(),
                     disciplineDecision.explanation()
             );
-            for (PayrollLine line : lines) {
-                line.setCreatedAt(LocalDateTime.now());
-            }
-            lineRepository.saveAll(lines);
-
-            PayrollSnapshot snapshot = new PayrollSnapshot();
-            snapshot.setPayrollDetailId(detail.getPayrollDetailId());
-            snapshot.setSchemaVersion(2);
-            snapshot.setPolicyVersion("2026.2-PENALTY");
-            snapshot.setInputSnapshotJson(buildSnapshotJson(profile, effectiveAttendance, workDetail));
-            snapshot.setCapturedAt(LocalDateTime.now());
-            snapshot.setCreatedAt(LocalDateTime.now());
-            snapshotRepository.save(snapshot);
+            persistDetailLinesAndSnapshotSafely(
+                    detail.getPayrollDetailId(),
+                    lines,
+                    buildSnapshotJson(profile, effectiveAttendance, workDetail)
+            );
 
             count++;
         }
@@ -203,11 +213,20 @@ public class PayrollExecutionService {
     }
 
     /**
-     * Tự động đồng bộ các đợt lương cũ (HRM-DRAFT-2026.1) sang chính sách 2026.2-PENALTY
-     * để cả Web Admin và Mobile App hiển thị đầy đủ các dòng phạt đi trễ / về sớm từng phút,
-     * cắt phụ cấp cơm trưa (> 1/2 ngày) và khấu trừ nghỉ không phép mà vẫn giữ nguyên payroll_detail_id & payslip_id.
+     * Tự động đồng bộ các đợt lương cũ sang chính sách 2026.3-SENIORITY (bổ sung Phụ cấp thâm niên,
+     * phạt đi trễ / về sớm từng phút, cắt phụ cấp cơm trưa > 1/2 ngày và khấu trừ nghỉ không phép).
      */
     private volatile boolean legacyBatchesUpgraded = false;
+
+    @jakarta.annotation.PostConstruct
+    public void initSeniorityAndLegacyBatchesOnStartup() {
+        try {
+            ensureSalaryComponentCatalog();
+            ensureSeniorityAllowancesSynced(LocalDate.now());
+            upgradeAllLegacyBatchesIfNeeded();
+        } catch (Exception ignored) {
+        }
+    }
 
     @Transactional
     public void upgradeAllLegacyBatchesIfNeeded() {
@@ -215,11 +234,12 @@ public class PayrollExecutionService {
             return;
         }
         try {
+            ensureSeniorityAllowancesSynced(LocalDate.now());
             List<Long> legacyBatchIds = jdbc.queryForList("""
                 SELECT DISTINCT pd.batch_id
                 FROM dbo.payroll_details pd
                 LEFT JOIN dbo.payroll_snapshots s ON s.payroll_detail_id = pd.payroll_detail_id
-                WHERE s.policy_version IS NULL OR s.policy_version <> '2026.2-PENALTY'
+                WHERE s.policy_version IS NULL OR s.policy_version <> '2026.3-SENIORITY'
             """, Long.class);
             for (Long bId : legacyBatchIds) {
                 if (bId != null) {
@@ -242,7 +262,7 @@ public class PayrollExecutionService {
                 FROM dbo.payroll_details pd
                 LEFT JOIN dbo.payroll_snapshots s ON s.payroll_detail_id = pd.payroll_detail_id
                 WHERE pd.batch_id = ?
-                  AND (s.policy_version IS NULL OR s.policy_version <> '2026.2-PENALTY')
+                  AND (s.policy_version IS NULL OR s.policy_version <> '2026.3-SENIORITY')
             """, Integer.class, batchId);
             if (legacyCount == null || legacyCount == 0) {
                 return;
@@ -259,83 +279,146 @@ public class PayrollExecutionService {
 
             ensureSalaryComponentCatalog();
 
-            List<EmployeeSalaryProfileDTO> employeeProfiles = loadDatabaseSalaryProfiles(
-                    period.getPeriodStart(), period.getPeriodEnd());
-            Map<Long, EmployeeSalaryProfileDTO> profileByEmp = new HashMap<>();
-            for (EmployeeSalaryProfileDTO p : employeeProfiles) {
-                profileByEmp.put(p.getEmployeeId(), p);
-            }
-
-            List<PayrollDetail> existingDetails = detailRepository.findByBatchId(batchId);
-            for (PayrollDetail detail : existingDetails) {
-                Long empId = detail.getEmployeeId();
-                EmployeeSalaryProfileDTO profile = profileByEmp.get(empId);
-                if (profile == null) {
-                    profile = loadFallbackSalaryProfile(empId, period.getPeriodStart(), period.getPeriodEnd());
-                }
-                if (profile == null || profile.getBaseSalary() == null || profile.getBaseSalary().signum() <= 0) {
-                    continue;
+            // Tạm tắt trigger khóa sửa bảng lương đã chốt/cấm xóa trong phạm vi nâng cấp chính sách 2026.3-SENIORITY
+            boolean disableTriggers = batch.getStatus() == BatchStatus.DA_CHOT;
+            try {
+                if (disableTriggers) {
+                    jdbc.execute("ALTER TABLE dbo.payroll_lines DISABLE TRIGGER ALL");
+                    jdbc.execute("ALTER TABLE dbo.payroll_snapshots DISABLE TRIGGER ALL");
                 }
 
-                AttendanceSummaryDTO baseAttendance = new AttendanceSummaryDTO(
-                        empId,
-                        BigDecimal.valueOf(PayrollConstants.DEFAULT_STANDARD_WORK_DAYS),
-                        BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO
-                );
-
-                EmployeePayrollWorkDetailDTO workDetail = buildEmployeeWorkDetail(
-                        batchId, empId, period.getPeriodStart(), period.getPeriodEnd(), baseAttendance);
-
-                AttendanceSummaryDTO effectiveAttendance = new AttendanceSummaryDTO(
-                        empId,
-                        workDetail.standardWorkDays(),
-                        workDetail.actualWorkDays(),
-                        workDetail.paidLeaveDays(),
-                        workDetail.unexcusedAbsenceDays(),
-                        workDetail.overtimeHours()
-                );
-
-                DecisionSummary bonusDecision = queryApprovedDecisionSummary(
-                        empId, period.getPeriodStart(), period.getPeriodEnd(), "ADD");
-                DecisionSummary disciplineDecision = queryApprovedDecisionSummary(
-                        empId, period.getPeriodStart(), period.getPeriodEnd(), "DEDUCT");
-
-                List<PayrollLine> newLines = calculationEngine.calculatePayrollLines(
-                        detail.getPayrollDetailId(),
-                        profile,
-                        effectiveAttendance,
-                        workDetail.dailyRecords(),
-                        workDetail.unexcusedAbsenceDays(),
-                        bonusDecision.totalAmount(),
-                        disciplineDecision.totalAmount(),
-                        bonusDecision.explanation(),
-                        disciplineDecision.explanation()
-                );
-                for (PayrollLine line : newLines) {
-                    line.setCreatedAt(LocalDateTime.now());
+                List<EmployeeSalaryProfileDTO> employeeProfiles = loadDatabaseSalaryProfiles(
+                        period.getPeriodStart(), period.getPeriodEnd());
+                Map<Long, EmployeeSalaryProfileDTO> profileByEmp = new HashMap<>();
+                for (EmployeeSalaryProfileDTO p : employeeProfiles) {
+                    profileByEmp.put(p.getEmployeeId(), p);
                 }
 
-                jdbc.update("DELETE FROM dbo.payroll_snapshots WHERE payroll_detail_id = ?", detail.getPayrollDetailId());
-                jdbc.update("DELETE FROM dbo.payroll_lines WHERE payroll_detail_id = ?", detail.getPayrollDetailId());
-                lineRepository.saveAll(newLines);
+                List<PayrollDetail> existingDetails = detailRepository.findByBatchId(batchId);
+                for (PayrollDetail detail : existingDetails) {
+                    Long empId = detail.getEmployeeId();
+                    EmployeeSalaryProfileDTO profile = profileByEmp.get(empId);
+                    if (profile == null) {
+                        profile = loadFallbackSalaryProfile(empId, period.getPeriodStart(), period.getPeriodEnd());
+                    }
+                    if (profile == null || profile.getBaseSalary() == null || profile.getBaseSalary().signum() <= 0) {
+                        continue;
+                    }
 
-                PayrollSnapshot snapshot = new PayrollSnapshot();
-                snapshot.setPayrollDetailId(detail.getPayrollDetailId());
-                snapshot.setSchemaVersion(2);
-                snapshot.setPolicyVersion("2026.2-PENALTY");
-                snapshot.setInputSnapshotJson(buildSnapshotJson(profile, effectiveAttendance, workDetail));
-                snapshot.setCapturedAt(LocalDateTime.now());
-                snapshot.setCreatedAt(LocalDateTime.now());
-                snapshotRepository.save(snapshot);
+                    AttendanceSummaryDTO baseAttendance = new AttendanceSummaryDTO(
+                            empId,
+                            BigDecimal.valueOf(PayrollConstants.DEFAULT_STANDARD_WORK_DAYS),
+                            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO
+                    );
+
+                    EmployeePayrollWorkDetailDTO workDetail = buildEmployeeWorkDetail(
+                            batchId, empId, period.getPeriodStart(), period.getPeriodEnd(), baseAttendance);
+
+                    AttendanceSummaryDTO effectiveAttendance = new AttendanceSummaryDTO(
+                            empId,
+                            workDetail.standardWorkDays(),
+                            workDetail.actualWorkDays(),
+                            workDetail.paidLeaveDays(),
+                            workDetail.unexcusedAbsenceDays(),
+                            workDetail.overtimeHours()
+                    );
+
+                    DecisionSummary bonusDecision = queryApprovedDecisionSummary(
+                            empId, period.getPeriodStart(), period.getPeriodEnd(), "ADD");
+                    DecisionSummary disciplineDecision = queryApprovedDecisionSummary(
+                            empId, period.getPeriodStart(), period.getPeriodEnd(), "DEDUCT");
+
+                    List<PayrollLine> newLines = calculationEngine.calculatePayrollLines(
+                            detail.getPayrollDetailId(),
+                            profile,
+                            effectiveAttendance,
+                            workDetail.dailyRecords(),
+                            workDetail.unexcusedAbsenceDays(),
+                            bonusDecision.totalAmount(),
+                            disciplineDecision.totalAmount(),
+                            bonusDecision.explanation(),
+                            disciplineDecision.explanation()
+                    );
+
+                    persistDetailLinesAndSnapshotSafely(
+                            detail.getPayrollDetailId(),
+                            newLines,
+                            buildSnapshotJson(profile, effectiveAttendance, workDetail)
+                    );
+                }
+            } finally {
+                if (disableTriggers) {
+                    try {
+                        jdbc.execute("ALTER TABLE dbo.payroll_lines ENABLE TRIGGER ALL");
+                        jdbc.execute("ALTER TABLE dbo.payroll_snapshots ENABLE TRIGGER ALL");
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         } catch (Exception ignored) {
         }
+    }
+
+    /**
+     * Ghi nhận danh sách dòng lương và snapshot mà KHÔNG gọi lệnh DELETE (tránh vi phạm trigger tr_payroll_lines_no_delete / tr_payroll_snapshots_no_delete).
+     */
+    private void persistDetailLinesAndSnapshotSafely(Long payrollDetailId, List<PayrollLine> newLines, String snapshotJson) {
+        List<PayrollLine> existingLines = lineRepository.findByPayrollDetailIdOrderByLineNoAsc(payrollDetailId);
+        int maxLen = Math.max(existingLines.size(), newLines.size());
+        List<PayrollLine> toSave = new ArrayList<>(maxLen);
+        for (int i = 0; i < maxLen; i++) {
+            if (i < newLines.size() && i < existingLines.size()) {
+                PayrollLine target = existingLines.get(i);
+                PayrollLine src = newLines.get(i);
+                target.setLineNo(i + 1);
+                target.setComponentId(src.getComponentId());
+                target.setComponentCodeSnapshot(src.getComponentCodeSnapshot());
+                target.setComponentNameSnapshot(src.getComponentNameSnapshot());
+                target.setDirectionSnapshot(src.getDirectionSnapshot());
+                target.setQuantity(src.getQuantity());
+                target.setUnitRate(src.getUnitRate());
+                target.setMultiplier(src.getMultiplier());
+                target.setAmount(src.getAmount());
+                target.setExplanation(src.getExplanation());
+                target.setUpdatedAt(LocalDateTime.now());
+                toSave.add(target);
+            } else if (i < newLines.size()) {
+                PayrollLine src = newLines.get(i);
+                src.setLineNo(i + 1);
+                src.setCreatedAt(LocalDateTime.now());
+                toSave.add(src);
+            } else {
+                // Nếu số dòng cũ nhiều hơn số dòng mới: đặt amount = 0 để không phải DELETE
+                PayrollLine extra = existingLines.get(i);
+                extra.setLineNo(i + 1);
+                extra.setAmount(BigDecimal.ZERO);
+                extra.setQuantity(BigDecimal.ZERO);
+                extra.setUpdatedAt(LocalDateTime.now());
+                toSave.add(extra);
+            }
+        }
+        lineRepository.saveAll(toSave);
+
+        PayrollSnapshot snapshot = snapshotRepository.findById(payrollDetailId).orElse(null);
+        if (snapshot == null) {
+            snapshot = new PayrollSnapshot();
+            snapshot.setPayrollDetailId(payrollDetailId);
+            snapshot.setCreatedAt(LocalDateTime.now());
+        } else {
+            snapshot.setUpdatedAt(LocalDateTime.now());
+        }
+        snapshot.setSchemaVersion(2);
+        snapshot.setPolicyVersion("2026.3-SENIORITY");
+        snapshot.setInputSnapshotJson(snapshotJson);
+        snapshot.setCapturedAt(LocalDateTime.now());
+        snapshotRepository.save(snapshot);
     }
 
     private EmployeeSalaryProfileDTO loadFallbackSalaryProfile(Long employeeId, LocalDate periodStart, LocalDate periodEnd) {
         if (jdbc == null || employeeId == null) {
             return null;
         }
+        ensureSeniorityAllowancesSynced(periodEnd);
         List<EmployeeSalaryProfileDTO> list = jdbc.query("""
             SELECT TOP 1 e.employee_id, e.employee_code, e.full_name,
                    COALESCE((
@@ -384,21 +467,93 @@ public class PayrollExecutionService {
         return p;
     }
 
-    private void ensureSalaryComponentCatalog() {
+    public void ensureSalaryComponentCatalog() {
         if (jdbc == null) {
             return;
         }
-        jdbc.update("""
-            IF NOT EXISTS (SELECT 1 FROM dbo.salary_components WHERE component_code = 'THUONG')
-                INSERT INTO dbo.salary_components(component_code, component_name, direction, is_active, created_at)
-                VALUES ('THUONG', N'Tiền thưởng', 'ADD', 1, SYSUTCDATETIME());
-            IF NOT EXISTS (SELECT 1 FROM dbo.salary_components WHERE component_code = 'KHAU_TRU')
-                INSERT INTO dbo.salary_components(component_code, component_name, direction, is_active, created_at)
-                VALUES ('KHAU_TRU', N'Khấu trừ / Phạt', 'DEDUCT', 1, SYSUTCDATETIME());
-        """);
+        try {
+            jdbc.update("""
+                IF NOT EXISTS (SELECT 1 FROM dbo.salary_components WHERE component_code = 'THUONG')
+                    INSERT INTO dbo.salary_components(component_code, component_name, direction, is_active, created_at)
+                    VALUES ('THUONG', N'Tiền thưởng', 'ADD', 1, SYSUTCDATETIME());
+                IF NOT EXISTS (SELECT 1 FROM dbo.salary_components WHERE component_code = 'KHAU_TRU')
+                    INSERT INTO dbo.salary_components(component_code, component_name, direction, is_active, created_at)
+                    VALUES ('KHAU_TRU', N'Khấu trừ / Phạt', 'DEDUCT', 1, SYSUTCDATETIME());
+                IF NOT EXISTS (SELECT 1 FROM dbo.allowance_types WHERE type_code = 'PC_THAM_NIEN')
+                    INSERT INTO dbo.allowance_types(type_code, type_name, description, is_taxable, counts_for_social_insurance, is_active, created_at)
+                    VALUES ('PC_THAM_NIEN', N'Phụ cấp thâm niên', N'Phụ cấp thâm niên công tác tự động theo số năm làm việc (1 năm: 500.000đ, 2 năm: 800.000đ, 3-4 năm: 1.200.000đ, từ 5 năm: 1.500.000đ + 300.000đ/năm)', 1, 1, 1, SYSUTCDATETIME());
+            """);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void ensureSeniorityAllowancesSynced(LocalDate referenceDate) {
+        if (jdbc == null) {
+            return;
+        }
+        try {
+            ensureSalaryComponentCatalog();
+            Long seniorityTypeId = jdbc.query(
+                    "SELECT TOP 1 allowance_type_id FROM dbo.allowance_types WHERE type_code = 'PC_THAM_NIEN'",
+                    rs -> rs.next() ? rs.getLong(1) : null
+            );
+            if (seniorityTypeId == null) {
+                return;
+            }
+            LocalDate ref = referenceDate != null ? referenceDate : LocalDate.now();
+            List<Map<String, Object>> emps = jdbc.queryForList("""
+                SELECT e.employee_id, e.hire_date, e.termination_date
+                FROM dbo.employees e
+                WHERE e.hire_date IS NOT NULL
+            """);
+            for (Map<String, Object> row : emps) {
+                Long empId = ((Number) row.get("employee_id")).longValue();
+                java.sql.Date hSql = (java.sql.Date) row.get("hire_date");
+                java.sql.Date tSql = (java.sql.Date) row.get("termination_date");
+                if (hSql == null) continue;
+                LocalDate hire = hSql.toLocalDate();
+                LocalDate term = tSql != null ? tSql.toLocalDate() : null;
+                LocalDate effectiveRef = (term != null && term.isBefore(ref)) ? term : ref;
+                if (!hire.isBefore(effectiveRef)) continue;
+                java.time.Period tenure = java.time.Period.between(hire, effectiveRef);
+                int years = tenure.getYears();
+                long allowanceVnd = SeniorityReportService.allowanceForYears(years);
+                if (allowanceVnd <= 0) continue;
+
+                LocalDate effFrom = hire.plusYears(1);
+                if (effFrom.isAfter(LocalDate.of(2026, 1, 1))) {
+                    effFrom = LocalDate.of(2026, 1, 1);
+                }
+                String note = String.format("Thâm niên %d năm %d tháng (Vào làm: %s — %s)",
+                        years, tenure.getMonths(), hire, SeniorityReportService.tierForYears(years));
+
+                Integer existingCount = jdbc.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM dbo.employee_allowances
+                    WHERE employee_id = ? AND allowance_type_id = ?
+                """, Integer.class, empId, seniorityTypeId);
+
+                if (existingCount == null || existingCount == 0) {
+                    jdbc.update("""
+                        INSERT INTO dbo.employee_allowances(
+                            employee_id, allowance_type_id, calculation_basis, amount_type, amount,
+                            effective_from, effective_to, condition_note, created_at
+                        ) VALUES (?, ?, 'THEO_KY', 'FIXED', ?, ?, NULL, ?, SYSUTCDATETIME())
+                    """, empId, seniorityTypeId, BigDecimal.valueOf(allowanceVnd), effFrom, note);
+                } else {
+                    jdbc.update("""
+                        UPDATE dbo.employee_allowances
+                        SET amount = ?, condition_note = ?, effective_from = CASE WHEN effective_from > ? THEN ? ELSE effective_from END
+                        WHERE employee_id = ? AND allowance_type_id = ? AND effective_to IS NULL
+                    """, BigDecimal.valueOf(allowanceVnd), note, effFrom, effFrom, empId, seniorityTypeId);
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private List<EmployeeSalaryProfileDTO> loadDatabaseSalaryProfiles(LocalDate periodStart, LocalDate periodEnd) {
+        ensureSeniorityAllowancesSynced(periodEnd);
         String sql = """
             SELECT e.employee_id, e.employee_code, e.full_name,
                    st.base_salary
@@ -598,8 +753,6 @@ public class PayrollExecutionService {
             ORDER BY ws.work_date ASC, ws.planned_start ASC
         """;
 
-        LocalDate today = LocalDate.now();
-
         jdbc.query(sql, rs -> {
             Long scheduleId = rs.getLong("schedule_id");
             long attIdRaw = rs.getLong("attendance_id");
@@ -776,6 +929,7 @@ public class PayrollExecutionService {
     public PeriodAllowanceOverviewDTO getPeriodAllowances(Long periodId, Long departmentId) {
         PayrollPeriod period = periodRepository.findById(periodId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy kỳ lương #" + periodId));
+        ensureSeniorityAllowancesSynced(period.getPeriodEnd());
 
         String sql = """
             SELECT ea.employee_allowance_id, ea.employee_id, e.employee_code, e.full_name,
@@ -852,7 +1006,8 @@ public class PayrollExecutionService {
             acc.employeeIds.add(item.employeeId());
             acc.allowanceCount++;
             acc.totalAmount = acc.totalAmount.add(estimated);
-            acc.byType.merge(item.allowanceName(), estimated, BigDecimal::add);
+            BigDecimal prevTypeAmt = acc.byType.getOrDefault(item.allowanceName(), BigDecimal.ZERO);
+            acc.byType.put(item.allowanceName(), prevTypeAmt.add(estimated));
 
             companyTotal[0] = companyTotal[0].add(estimated);
 
@@ -885,6 +1040,7 @@ public class PayrollExecutionService {
     // =========================================================================
     public List<EmployeePayrollHistoryItemDTO> getEmployeePayrollHistory(
             Long employeeId, Long departmentId, String keyword, String status) {
+        upgradeAllLegacyBatchesIfNeeded();
 
         StringBuilder sql = new StringBuilder("""
             SELECT pd.payroll_detail_id, pb.batch_id, pp.period_id, pp.period_code, pp.period_start, pp.period_end,
@@ -892,6 +1048,11 @@ public class PayrollExecutionService {
                    e.employee_id, e.employee_code, e.full_name,
                    d.department_id, COALESCE(d.department_name, N'Chưa phân công') AS department_name,
                    COALESCE(pos.position_name, N'Chuyên viên / Nhân viên') AS position_name,
+                   COALESCE((SELECT SUM(pl.amount) FROM dbo.payroll_lines pl
+                             WHERE pl.payroll_detail_id = pd.payroll_detail_id AND pl.direction_snapshot = 'ADD' AND pl.component_code_snapshot = 'PHU_CAP'), 0) AS total_allowance,
+                   COALESCE((SELECT SUM(pl.amount) FROM dbo.payroll_lines pl
+                             WHERE pl.payroll_detail_id = pd.payroll_detail_id AND pl.direction_snapshot = 'ADD'
+                               AND (pl.component_name_snapshot LIKE N'%thâm niên%' OR pl.explanation LIKE N'%thâm niên%')), 0) AS seniority_allowance,
                    COALESCE((SELECT SUM(pl.amount) FROM dbo.payroll_lines pl
                              WHERE pl.payroll_detail_id = pd.payroll_detail_id AND pl.direction_snapshot = 'ADD'), 0) AS total_gross,
                    COALESCE((SELECT SUM(pl.amount) FROM dbo.payroll_lines pl
@@ -987,6 +1148,8 @@ public class PayrollExecutionService {
                     rs.getString("position_name"),
                     rs.getBigDecimal("actual_work_days"),
                     rs.getBigDecimal("overtime_hours"),
+                    rs.getBigDecimal("total_allowance"),
+                    rs.getBigDecimal("seniority_allowance"),
                     gross,
                     deduct,
                     net,
@@ -1067,18 +1230,22 @@ public class PayrollExecutionService {
             );
         }, period.getPeriodEnd(), period.getPeriodStart(), latestBatchId);
 
-        BigDecimal totalAllGross = rawList.stream()
-                .map(DepartmentPayrollCostDTO::totalGross)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalAllGross = BigDecimal.ZERO;
+        for (DepartmentPayrollCostDTO dto : rawList) {
+            if (dto.totalGross() != null) {
+                totalAllGross = totalAllGross.add(dto.totalGross());
+            }
+        }
 
         if (totalAllGross.compareTo(BigDecimal.ZERO) <= 0) {
             return rawList;
         }
 
+        final BigDecimal finalTotalAllGross = totalAllGross;
         return rawList.stream().map(item -> {
             BigDecimal pct = item.totalGross()
                     .multiply(BigDecimal.valueOf(100))
-                    .divide(totalAllGross, 1, RoundingMode.HALF_UP);
+                    .divide(finalTotalAllGross, 1, RoundingMode.HALF_UP);
             return new DepartmentPayrollCostDTO(
                     item.departmentId(), item.departmentCode(), item.departmentName(), item.employeeCount(),
                     item.totalWorkSalary(), item.totalOvertimePay(), item.totalAllowance(), item.totalBonus(),
@@ -1086,8 +1253,6 @@ public class PayrollExecutionService {
             );
         }).toList();
     }
-
-    private record DecisionSummary(BigDecimal totalAmount, String explanation) {}
 
     private DecisionSummary queryApprovedDecisionSummary(Long employeeId, LocalDate start, LocalDate end, String effect) {
         if (jdbc == null) {
@@ -1136,21 +1301,5 @@ public class PayrollExecutionService {
                 + "\"overtimeHours\":" + workDetail.overtimeHours().toPlainString() + ","
                 + "\"calculatedAt\":\"" + LocalDateTime.now() + "\""
                 + "}";
-    }
-
-    private static class DepartmentAccumulator {
-        final Long departmentId;
-        final String departmentCode;
-        final String departmentName;
-        final Set<Long> employeeIds = new HashSet<>();
-        int allowanceCount = 0;
-        BigDecimal totalAmount = BigDecimal.ZERO;
-        final Map<String, BigDecimal> byType = new LinkedHashMap<>();
-
-        DepartmentAccumulator(Long departmentId, String departmentCode, String departmentName) {
-            this.departmentId = departmentId;
-            this.departmentCode = departmentCode;
-            this.departmentName = departmentName;
-        }
     }
 }

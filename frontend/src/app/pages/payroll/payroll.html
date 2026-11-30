@@ -701,21 +701,31 @@
           }
         </select>
       </div>
-      <div class="col-md-8 mt-2">
+      <div class="col-md-4 mt-2">
+        <label class="form-label small fw-bold mb-1">Loại phụ cấp:</label>
+        <select class="form-select form-select-sm" [(ngModel)]="selectedAllowanceTypeCode" (ngModelChange)="allowancePage = 1">
+          <option value="">Tất cả loại phụ cấp ({{ allowanceTypeOptions.length }} loại)</option>
+          @for (tp of allowanceTypeOptions; track tp.typeCode) {
+            <option [value]="tp.typeCode">{{ tp.typeName }} ({{ tp.typeCode }})</option>
+          }
+        </select>
+      </div>
+      <div class="col-md-5 mt-2">
+        <label class="form-label small fw-bold mb-1">Tìm kiếm nhanh:</label>
         <input
           type="text"
           class="form-control form-control-sm"
           [(ngModel)]="allowanceKeyword"
           (ngModelChange)="allowancePage = 1"
-          placeholder="🔍 Tìm nhanh theo Mã NV, Họ và tên nhân viên hoặc Tên khoản phụ cấp...">
+          placeholder="🔍 Tìm theo Mã NV, Họ và tên nhân viên hoặc Tên khoản phụ cấp...">
       </div>
-      <div class="col-md-4 mt-2 d-flex justify-content-between align-items-center gap-2">
+      <div class="col-md-3 mt-2 d-flex justify-content-between align-items-end flex-wrap gap-2">
         <button type="button" class="btn btn-sm btn-outline-secondary" (click)="resetAllowanceFilters()">
-          ↺ Đặt lại bộ lọc
+          ↺ Đặt lại
         </button>
         @if (allowanceOverview) {
           <div class="px-3 py-1 bg-white rounded border text-end flex-grow-1">
-            <small class="text-muted d-block">Tổng phụ cấp đang lọc ({{ filteredAllowanceItems.length }} khoản)</small>
+            <small class="text-muted d-block">Tổng phụ cấp ({{ filteredAllowanceItems.length }} khoản)</small>
             <strong class="text-primary">{{ filteredAllowanceTotalAmount | number:'1.0-0' }} đ</strong>
           </div>
         }
@@ -1163,10 +1173,16 @@
     }
 
     <div class="row g-3 mb-3">
+      <div class="col-md-2">
+        <div class="stat-card">
+          <span class="stat-title">SỐ BẢN GHI</span>
+          <h4 class="stat-value mb-0">{{ historyRows.length }} bản ghi</h4>
+        </div>
+      </div>
       <div class="col-md-3">
         <div class="stat-card">
-          <span class="stat-title">SỐ BẢN GHI LỊCH SỬ</span>
-          <h4 class="stat-value mb-0">{{ historyRows.length }} bản ghi</h4>
+          <span class="stat-title">TỔNG PHỤ CẤP</span>
+          <h4 class="stat-value text-info mb-0">+{{ historyTotalAllowance | number:'1.0-0' }} đ</h4>
         </div>
       </div>
       <div class="col-md-3">
@@ -1175,13 +1191,13 @@
           <h4 class="stat-value text-primary mb-0">{{ historyTotalGross | number:'1.0-0' }} đ</h4>
         </div>
       </div>
-      <div class="col-md-3">
+      <div class="col-md-2">
         <div class="stat-card">
           <span class="stat-title">TỔNG KHẤU TRỪ</span>
           <h4 class="stat-value text-danger mb-0">-{{ historyTotalDeduction | number:'1.0-0' }} đ</h4>
         </div>
       </div>
-      <div class="col-md-3">
+      <div class="col-md-2">
         <div class="stat-card">
           <span class="stat-title">TỔNG THỰC LĨNH (NET)</span>
           <h4 class="stat-value text-success mb-0">{{ historyTotalNet | number:'1.0-0' }} đ</h4>
@@ -1207,6 +1223,7 @@
                 @if (!selectedHistoryRow) {
                   <th>Phòng ban / Chức vụ</th>
                   <th class="text-center">Ngày công</th>
+                  <th class="text-end">Phụ cấp</th>
                 }
                 <th class="text-end">Tổng Gross</th>
                 @if (!selectedHistoryRow) {
@@ -1253,6 +1270,12 @@
                       <strong>{{ row.actualWorkDays }}</strong> công
                       @if (row.overtimeHours > 0) {
                         <span class="text-primary d-block">+{{ row.overtimeHours }}h OT</span>
+                      }
+                    </td>
+                    <td class="text-end text-nowrap">
+                      <span class="text-success fw-semibold">+{{ (row.totalAllowance || 0) | number:'1.0-0' }} đ</span>
+                      @if ((row.seniorityAllowance || 0) > 0) {
+                        <small class="text-primary d-block">🎖️ TN: +{{ row.seniorityAllowance | number:'1.0-0' }} đ</small>
                       }
                     </td>
                   }

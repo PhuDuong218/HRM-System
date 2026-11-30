@@ -17,7 +17,25 @@ public class SeniorityReportService {
     public SeniorityReportService(JdbcTemplate db, PersonnelAccessService access, PersonnelScopeService scope, PersonnelWorkflowSupport workflow) {
         this.db=db; this.access=access; this.scope=scope; this.workflow=workflow;
     }
-    public record Tenure(int years,int months,int days,int totalMonths) {}
+    public record Tenure(int years,int months,int days,int totalMonths,long seniorityAllowance,String tierLabel) {
+        public Tenure(int years,int months,int days,int totalMonths) {
+            this(years,months,days,totalMonths,allowanceForYears(years),tierForYears(years));
+        }
+    }
+    public static long allowanceForYears(int years) {
+        if (years < 1) return 0L;
+        if (years == 1) return 500_000L;
+        if (years == 2) return 800_000L;
+        if (years <= 4) return 1_200_000L;
+        return 1_500_000L + (long)(years - 5) * 300_000L;
+    }
+    public static String tierForYears(int years) {
+        if (years < 1) return "Dưới 1 năm (Chưa hưởng)";
+        if (years == 1) return "Bậc 1 (Đủ 1 năm)";
+        if (years == 2) return "Bậc 2 (Đủ 2 năm)";
+        if (years <= 4) return "Bậc 3 (3 – 4 năm)";
+        return "Bậc 4+ (" + years + " năm cống hiến)";
+    }
     public record Row(long employeeId,String employeeCode,String fullName,LocalDate hireDate,LocalDate endDate,String status,Tenure tenure) {}
     public record Report(LocalDate asOf,long totalEmployees,long underOneYear,long oneToFiveYears,long fiveYearsOrMore,List<Row> items,int page,int totalPages) {}
     // Calendar anniversaries, not a division by 365. Termination is the final working date.

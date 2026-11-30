@@ -53,14 +53,14 @@ public class LeaveTypeController {
     @ResponseStatus(HttpStatus.CREATED)
     public LeaveTypeDTO addLeaveType(@Valid @RequestBody LeaveTypeRequestDTO request, Principal p) {
         return writes.write(p, "leave_types", null, "LEAVE_TYPE_CREATE", () -> service.addLeaveType(request),
-                LeaveTypeDTO::leaveTypeId);
+                dto -> dto.leaveTypeId());
     }
 
     @PutMapping("/{id}")
     public LeaveTypeDTO updateLeaveType(@PathVariable Long id, @Valid @RequestBody LeaveTypeRequestDTO request,
             Principal p) {
         return writes.write(p, "leave_types", id, "LEAVE_TYPE_UPDATE", () -> service.updateLeaveType(id, request),
-                LeaveTypeDTO::leaveTypeId);
+                dto -> dto.leaveTypeId());
     }
 
     @DeleteMapping("/{id}")
@@ -69,14 +69,15 @@ public class LeaveTypeController {
         writes.write(p, "leave_types", id, "LEAVE_TYPE_DEACTIVATE", () -> {
             service.deleteLeaveType(id);
             return id;
-        }, Long::longValue);
+        }, val -> val);
     }
 
     @GetMapping
-    public Page<LeaveTypeDTO> search(@RequestParam(defaultValue="0") int page,
-            @RequestParam(defaultValue="10") int size, @RequestParam(required=false) String keyword,
-            @RequestParam(required=false) Boolean active, Principal p) {
+    public Page<LeaveTypeDTO> search(@RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size, @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean active, Principal p) {
         access.actor(p);
-        return service.searchLeaveTypes(keyword,active,page,size);
+        return service.searchLeaveTypes(keyword, active, page, size);
     }
 }
+

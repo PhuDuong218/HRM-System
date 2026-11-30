@@ -78,18 +78,49 @@ export class AllowancesPage implements OnInit {
 
   // ===== Phụ cấp của nhân viên =====
   rows: EmployeeAllowanceResponse[] = [];
-  assignedFilter = { keyword: '', from: '', to: '' };
+  assignedFilter = { keyword: '', typeCode: '', from: '', to: '' };
   private appliedAssignedFilter = { ...this.assignedFilter };
   assignedFilterError = '';
+  assignedDeptId: number | null = null;
+  assignedEmployeeSearch = '';
 
   get filteredAllowances(): EmployeeAllowanceResponse[] {
-    const { keyword, from, to } = this.appliedAssignedFilter;
-    if (!keyword && !from && !to) return this.rows;
+    const { keyword, typeCode, from, to } = this.appliedAssignedFilter;
+    if (!keyword && !typeCode && !from && !to) return this.rows;
     return this.rows.filter(row =>
+      (!typeCode || row.typeCode === typeCode) &&
       (!from || !row.effectiveTo || row.effectiveTo >= from) &&
       (!to || row.effectiveFrom <= to) &&
       (!keyword || searchKey(`${row.typeCode} ${row.typeName} ${row.conditionNote ?? ''}`).includes(keyword))
     );
+  }
+
+  get filteredEmployeesForAssigned(): Employee[] {
+    let list = this.employees;
+    if (this.assignedDeptId !== null) {
+      const dept = this.departments.find(d => d.departmentId === this.assignedDeptId);
+      const deptEmpIds = new Set(
+        (this.allowanceOverview?.items || [])
+          .filter(it => it.departmentId === this.assignedDeptId || (dept && it.departmentName === dept.departmentName))
+          .map(it => it.employeeId)
+      );
+      list = list.filter(e =>
+        deptEmpIds.has(e.employeeId) ||
+        e.currentDepartmentId === this.assignedDeptId ||
+        (!!dept && e.currentDepartmentName === dept.departmentName)
+      );
+    }
+    const q = searchKey(this.assignedEmployeeSearch);
+    if (q) {
+      list = list.filter(e =>
+        searchKey(`${e.employeeCode} ${e.fullName} ${e.currentDepartmentName ?? ''}`).includes(q)
+      );
+    }
+    return list;
+  }
+
+  get selectedEmployeeObj(): Employee | null {
+    return this.employees.find(e => e.employeeId === this.employeeId) ?? null;
   }
 
   get assignedRowsLoaded(): boolean {
@@ -112,11 +143,21 @@ export class AllowancesPage implements OnInit {
   preview: AllowanceCalculationResult | null = null;
   previewLoading = false;
   previewError = '';
+  previewTypeCode = '';
+
+  get filteredPreviewItems(): NonNullable<AllowanceCalculationResult['items']> {
+    const items = this.preview?.items ?? [];
+    if (!this.previewTypeCode) return items;
+    return items.filter(it => it.typeCode === this.previewTypeCode);
+  }
 
   // ===== Tổng hợp phụ cấp tháng & phòng ban =====
   departments: Array<{ departmentId: number; departmentCode: string; departmentName: string }> = [];
   overviewPeriodId: number | null = null;
   overviewDeptId: number | null = null;
+  overviewTypeCode = '';
+  overviewEmployeeCode = '';
+  overviewKeyword = '';
   allowanceOverview: PeriodAllowanceOverview | null = null;
   overviewLoading = false;
 
@@ -124,6 +165,7 @@ export class AllowancesPage implements OnInit {
     this.loadTypes();
     this.loadEmployees();
     this.loadDepartments();
+    this.loadPeriods();
   }
 
   private loadDepartments(): void {
@@ -300,15 +342,37 @@ export class AllowancesPage implements OnInit {
   }
 
   applyAssignedFilters(): void {
-    const { keyword, from, to } = this.assignedFilter;
+    const { keyword, typeCode, from, to } = this.assignedFilter;
     this.assignedFilterError = from && to && from > to ? 'Từ ngày phải nhỏ hơn hoặc bằng đến ngày.' : '';
     if (this.assignedFilterError) return;
-    this.appliedAssignedFilter = { keyword: searchKey(keyword), from, to };
+    this.appliedAssignedFilter = { keyword: searchKey(keyword), typeCode, from, to };
   }
 
   clearAssignedFilters(): void {
-    this.assignedFilter = { keyword: '', from: '', to: '' };
+    this.assignedFilter = { keyword: '', typeCode: '', from: '', to: '' };
     this.applyAssignedFilters();
+  }
+
+  viewEmployeesByType(typeCode: string): void {
+    this.overviewTypeCode = typeCode;
+    this.setTab('overview');
+  }
+
+  jumpToEmployeeAssigned(employeeId: number, typeCode = ''): void {
+    this.employeeId = employeeId;
+    this.assignedFilter.typeCode = typeCode;
+    this.applyAssignedFilters();
+    this.setTab('assigned');
+    this.loadRows();
+  }
+
+  jumpToEmployeePreview(employeeId: number, typeCode = ''): void {
+    this.employeeId = employeeId;
+    this.previewTypeCode = typeCode;
+    this.setTab('preview');
+    if (this.periodId) {
+      this.runPreview();
+    }
   }
 
   onEmployeeChange(value: string | number | null): void {
@@ -572,7 +636,7 @@ export class AllowancesPage implements OnInit {
         if (this.periods.length > 0) {
           if (!this.periodId) this.periodId = this.periods[0].periodId;
           if (!this.overviewPeriodId) this.overviewPeriodId = this.periods[0].periodId;
-          if (this.tab === 'overview') this.loadOverview();
+          this.loadOverview();
           if (this.tab === 'preview' && this.employeeId && this.periodId) this.runPreview();
         }
       },
@@ -604,6 +668,91 @@ export class AllowancesPage implements OnInit {
   filterOverviewByDept(deptId: number | null): void {
     this.overviewDeptId = deptId;
     this.loadOverview();
+  }
+
+  resetOverviewFilters(): void {
+    this.overviewDeptId = null;
+    this.overviewTypeCode = '';
+    this.overviewEmployeeCode = '';
+    this.overviewKeyword = '';
+    this.loadOverview();
+  }
+
+  get allAllowanceTypeOptions(): Array<{ typeCode: string; typeName: string }> {
+    const map = new Map<string, { typeCode: string; typeName: string }>();
+    for (const t of this.types || []) {
+      if (t.typeCode && !map.has(t.typeCode)) {
+        map.set(t.typeCode, { typeCode: t.typeCode, typeName: t.typeName });
+      }
+    }
+    for (const it of this.allowanceOverview?.items || []) {
+      if (it.allowanceCode && !map.has(it.allowanceCode)) {
+        map.set(it.allowanceCode, { typeCode: it.allowanceCode, typeName: it.allowanceName || it.allowanceCode });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.typeName.localeCompare(b.typeName));
+  }
+
+  get typeUsageSummaries(): Array<{ typeCode: string; typeName: string; employeeCount: number; totalAmount: number }> {
+    const map = new Map<string, { typeCode: string; typeName: string; empSet: Set<number>; totalAmount: number }>();
+    for (const t of this.types || []) {
+      map.set(t.typeCode, { typeCode: t.typeCode, typeName: t.typeName, empSet: new Set<number>(), totalAmount: 0 });
+    }
+    for (const it of this.allowanceOverview?.items || []) {
+      let entry = map.get(it.allowanceCode);
+      if (!entry) {
+        entry = { typeCode: it.allowanceCode, typeName: it.allowanceName || it.allowanceCode, empSet: new Set<number>(), totalAmount: 0 };
+        map.set(it.allowanceCode, entry);
+      }
+      entry.empSet.add(it.employeeId);
+      entry.totalAmount += Number(it.estimatedPeriodAmount || 0);
+    }
+    return Array.from(map.values()).map(e => ({
+      typeCode: e.typeCode,
+      typeName: e.typeName,
+      employeeCount: e.empSet.size,
+      totalAmount: e.totalAmount
+    }));
+  }
+
+  typeUsageFor(typeCode: string): { employeeCount: number; totalAmount: number } {
+    const found = this.typeUsageSummaries.find(s => s.typeCode === typeCode);
+    return found ? { employeeCount: found.employeeCount, totalAmount: found.totalAmount } : { employeeCount: 0, totalAmount: 0 };
+  }
+
+  get overviewEmployeeOptions(): Array<{ employeeCode: string; fullName: string }> {
+    const map = new Map<string, { employeeCode: string; fullName: string }>();
+    for (const it of this.allowanceOverview?.items || []) {
+      if (it.employeeCode && !map.has(it.employeeCode)) {
+        map.set(it.employeeCode, { employeeCode: it.employeeCode, fullName: it.fullName });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
+  }
+
+  get filteredOverviewItems(): NonNullable<PeriodAllowanceOverview['items']> {
+    let list = this.allowanceOverview?.items || [];
+    if (this.overviewTypeCode) {
+      list = list.filter(it => it.allowanceCode === this.overviewTypeCode);
+    }
+    if (this.overviewEmployeeCode) {
+      list = list.filter(it => it.employeeCode === this.overviewEmployeeCode);
+    }
+    const kw = this.overviewKeyword.trim().toLowerCase();
+    if (kw) {
+      list = list.filter(it =>
+        (it.employeeCode || '').toLowerCase().includes(kw) ||
+        (it.fullName || '').toLowerCase().includes(kw) ||
+        (it.allowanceName || '').toLowerCase().includes(kw) ||
+        (it.allowanceCode || '').toLowerCase().includes(kw) ||
+        (it.departmentName || '').toLowerCase().includes(kw)
+      );
+    }
+    return list;
+  }
+
+  get filteredOverviewTotal(): number {
+    return this.filteredOverviewItems.reduce((sum, it) => sum + Number(it.estimatedPeriodAmount || 0), 0);
   }
 
   runPreview(): void {

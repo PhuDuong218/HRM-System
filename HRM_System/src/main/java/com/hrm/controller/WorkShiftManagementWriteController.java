@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 @ConditionalOnProperty(prefix = "hrm.task", name = "api-enabled", havingValue = "false", matchIfMissing = true)
 public class WorkShiftManagementWriteController {
     private final WorkShiftManagementWriteService service;
+    @SuppressWarnings("unused")
     private final com.hrm.service.WorkShiftPermissionService permissions;
 
     public WorkShiftManagementWriteController(WorkShiftManagementWriteService service,

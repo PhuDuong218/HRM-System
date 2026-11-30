@@ -17,10 +17,22 @@ public class AllowanceTypeService {
     private final AllowanceTypeRepository types;
     private final BusinessAuditService audit;
     private final Clock clock;
+    private PayrollExecutionService payrollExecutionService;
     public AllowanceTypeService(AllowanceTypeRepository types,BusinessAuditService audit,Clock clock) {
         this.types=types; this.audit=audit; this.clock=clock;
     }
-    public List<AllowanceTypeResponse> list() { return types.findAll().stream().map(this::dto).toList(); }
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    public void setPayrollExecutionService(PayrollExecutionService payrollExecutionService) {
+        this.payrollExecutionService = payrollExecutionService;
+    }
+    @Transactional
+    public List<AllowanceTypeResponse> list() {
+        if (payrollExecutionService != null) {
+            payrollExecutionService.ensureSeniorityAllowancesSynced(java.time.LocalDate.now(clock));
+        }
+        return types.findAll().stream().map(this::dto).toList();
+    }
     public AllowanceTypeResponse get(Long id) { return dto(require(id)); }
 
     @Transactional
