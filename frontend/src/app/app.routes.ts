@@ -109,6 +109,11 @@ export const routes: Routes = [
         data: { title: "Phiếu lương" },
       },
       {
+        path: "projects",
+        loadComponent: () => import("./pages/projects/projects").then((m) => m.ProjectsComponent),
+        data: { title: "Quản lý Dự án" },
+      },
+      {
         path: "reports",
         canActivate: [adminGuard],
         loadComponent: () => import("./pages/reports/reports").then(m => m.ReportsPage),

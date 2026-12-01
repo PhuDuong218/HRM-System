@@ -52,6 +52,8 @@ public class EmployeeActivity extends AppCompatActivity {
     private int pendingReads = 0;
     private LocalDate from = today().minusDays(7), to = today().plusDays(30);
     private long selectedPayslipId = 0L;
+    private long selectedProjectId = 0L;
+    private JSONObject selectedProjectCache = null;
 
     private interface Reply {
         void accept(JSONObject value) throws Exception;
@@ -125,6 +127,16 @@ public class EmployeeActivity extends AppCompatActivity {
                             ? "account_info"
                             : "hub";
                     profileEditFromAccountInfo = false;
+                    render();
+                    return;
+                }
+                if ("project-detail".equals(section)) {
+                    section = "projects";
+                    render();
+                    return;
+                }
+                if ("projects".equals(section)) {
+                    section = "home";
                     render();
                     return;
                 }
@@ -523,6 +535,12 @@ public class EmployeeActivity extends AppCompatActivity {
             case "salary":
                 salary();
                 break;
+            case "projects":
+                projects();
+                break;
+            case "project-detail":
+                projectDetail();
+                break;
             default:
                 home();
         }
@@ -546,6 +564,10 @@ public class EmployeeActivity extends AppCompatActivity {
         });
         button(quick, "Phiếu lương của tôi", false, () -> {
             section = "salary";
+            render();
+        });
+        button(quick, "Dự án của tôi", false, () -> {
+            section = "projects";
             render();
         });
         fetch("/api/attendance-workspace/records?mine=true&from=" + today() + "&to=" + today() + "&page=0", data -> {
@@ -4402,6 +4424,705 @@ public class EmployeeActivity extends AppCompatActivity {
                 }
             });
         });
+    }
+
+    // =========================================================================
+    // DỰ ÁN CỦA TÔI (/api/me/projects) — DANH SÁCH & CHI TIẾT VẬN HÀNH
+    // =========================================================================
+
+    private void projects() {
+        button(body, "‹ Quay lại Trang chủ", false, () -> {
+            section = "home";
+            render();
+        });
+        title("Dự án của tôi", "Các dự án được phân công, tiến độ, đầu việc và mức phụ cấp hàng tháng.");
+
+        int version = generation;
+        ++pendingReads;
+        loading.setVisibility(View.VISIBLE);
+        String token = session.token();
+        executor.execute(() -> {
+            try {
+                JSONObject data = api.myProjects(token);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || version != generation) return;
+                    pendingReads = Math.max(0, pendingReads - 1);
+                    loading.setVisibility(pendingReads > 0 ? View.VISIBLE : View.GONE);
+                    JSONArray items = data.optJSONArray("items");
+                    if (items == null || items.length() == 0) {
+                        LinearLayout empty = card("Chưa có dự án");
+                        empty.addView(text("Bạn chưa được phân công vào dự án nào.", 14, MUTED, false));
+                        return;
+                    }
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject item = items.optJSONObject(i);
+                        if (item != null) renderProjectSummaryCard(item);
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed() || version != generation) return;
+                    pendingReads = Math.max(0, pendingReads - 1);
+                    loading.setVisibility(pendingReads > 0 ? View.VISIBLE : View.GONE);
+                    if (e instanceof HrmApi.ApiException && ((HrmApi.ApiException) e).status == 401) {
+                        session.clearSession();
+                        signOutLocal();
+                    } else {
+                        error(HrmApi.message(e));
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderProjectSummaryCard(JSONObject p) {
+        String code = str(p, "projectCode");
+        String name = str(p, "projectName");
+        String status = str(p, "status");
+        String role = str(p, "projectRole");
+        String joinedDate = str(p, "joinedDate");
+        String leftDate = str(p, "leftDate");
+        double allowance = p.optDouble("monthlyAllowance", 0);
+        int progress = Math.max(0, Math.min(100, p.optInt("progressPercent", 0)));
+        long myTaskCount = p.optLong("myTaskCount", 0);
+        long myPendingTaskCount = p.optLong("myPendingTaskCount", 0);
+
+        LinearLayout box = card(name + (code.isEmpty() ? "" : " (" + code + ")"));
+        badge(box, projectStatusLabel(status), projectStatusBadgeState(status));
+
+        line(box, "Vai trò của bạn", projectRoleLabel(role));
+        String joinRange = projectDate(joinedDate) + " → "
+                + (leftDate.isEmpty() ? "Đang tham gia" : projectDate(leftDate));
+        line(box, "Thời gian tham gia", joinRange);
+        line(box, "Phụ cấp dự án hàng tháng", projectMoney(allowance));
+
+        box.addView(text("Tiến độ hoàn thành: " + progress + "%", 12, BLUE, true));
+        projectProgressBar(box, progress);
+
+        if (myTaskCount > 0) {
+            box.addView(text("Đầu việc của bạn: " + myPendingTaskCount + " đang mở / " + myTaskCount + " tổng",
+                    12, MUTED, false));
+        }
+
+        button(box, "Xem chi tiết & Cập nhật tiến độ", true, () -> {
+            selectedProjectId = p.optLong("projectId", 0L);
+            selectedProjectCache = p;
+            section = "project-detail";
+            render();
+        });
+    }
+
+    private void projectDetail() {
+        button(body, "‹ Quay lại danh sách dự án", false, () -> {
+            section = "projects";
+            render();
+        });
+
+        if (selectedProjectId <= 0L) {
+            LinearLayout missing = card("Chưa chọn dự án");
+            missing.addView(text("Vui lòng chọn một dự án từ danh sách.", 14, MUTED, false));
+            return;
+        }
+
+        final long projectId = selectedProjectId;
+        int version = generation;
+        ++pendingReads;
+        loading.setVisibility(View.VISIBLE);
+        String token = session.token();
+
+        executor.execute(() -> {
+            try {
+                JSONObject projectsData = api.myProjects(token);
+                JSONObject project = selectedProjectCache;
+                JSONArray allProjects = projectsData.optJSONArray("items");
+                if (allProjects != null) {
+                    for (int i = 0; i < allProjects.length(); i++) {
+                        JSONObject candidate = allProjects.optJSONObject(i);
+                        if (candidate != null && candidate.optLong("projectId", 0L) == projectId) {
+                            project = candidate;
+                            break;
+                        }
+                    }
+                }
+                if (project == null) {
+                    throw new HrmApi.ApiException(404, "Không tìm thấy thông tin dự án này.");
+                }
+
+                JSONArray tasks = api.myProjectTasks(projectId, token).optJSONArray("items");
+                JSONArray reports = api.myProjectReports(projectId, token).optJSONArray("items");
+                JSONArray issues = api.myProjectIssues(projectId, token).optJSONArray("items");
+
+                final JSONObject resolvedProject = project;
+                final JSONArray resolvedTasks = tasks != null ? tasks : new JSONArray();
+                final JSONArray resolvedReports = reports != null ? reports : new JSONArray();
+                final JSONArray resolvedIssues = issues != null ? issues : new JSONArray();
+
+                runOnUiThread(() -> {
+                    if (isDestroyed() || version != generation) return;
+                    pendingReads = Math.max(0, pendingReads - 1);
+                    loading.setVisibility(pendingReads > 0 ? View.VISIBLE : View.GONE);
+                    selectedProjectCache = resolvedProject;
+                    renderProjectDetailContent(resolvedProject, resolvedTasks, resolvedReports, resolvedIssues);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed() || version != generation) return;
+                    pendingReads = Math.max(0, pendingReads - 1);
+                    loading.setVisibility(pendingReads > 0 ? View.VISIBLE : View.GONE);
+                    if (e instanceof HrmApi.ApiException && ((HrmApi.ApiException) e).status == 401) {
+                        session.clearSession();
+                        signOutLocal();
+                    } else {
+                        error(HrmApi.message(e));
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderProjectDetailContent(
+            JSONObject p, JSONArray tasks, JSONArray reports, JSONArray issues) {
+        long projectId = p.optLong("projectId", selectedProjectId);
+        String code = str(p, "projectCode");
+        String name = str(p, "projectName");
+        String desc = str(p, "description");
+        String status = str(p, "status");
+        String priority = str(p, "priority");
+        String role = str(p, "projectRole");
+        String startDate = str(p, "startDate");
+        String endDate = str(p, "endDate");
+        String joinedDate = str(p, "joinedDate");
+        String leftDate = str(p, "leftDate");
+        double allowance = p.optDouble("monthlyAllowance", 0);
+        int progress = Math.max(0, Math.min(100, p.optInt("progressPercent", 0)));
+
+        title(name, (code.isEmpty() ? "" : code + " · ") + "Ưu tiên: " + projectPriorityLabel(priority));
+
+        // 1. Thẻ thông tin tổng quan & thành viên cùng dự án
+        LinearLayout overview = card("Thông tin tổng quan dự án");
+        badge(overview, projectStatusLabel(status), projectStatusBadgeState(status));
+        if (!desc.isEmpty()) {
+            line(overview, "Mô tả dự án", desc);
+        }
+        overview.addView(text("Tiến độ tổng dự án: " + progress + "%", 13, BLUE, true));
+        projectProgressBar(overview, progress);
+        line(overview, "Thời gian triển khai",
+                projectDate(startDate) + " → " + (endDate.isEmpty() ? "Chưa xác định" : projectDate(endDate)));
+        line(overview, "Vai trò & thời gian tham gia của bạn",
+                projectRoleLabel(role) + " · Từ " + projectDate(joinedDate)
+                        + (leftDate.isEmpty() ? " (Đang tham gia)" : " → " + projectDate(leftDate)));
+        line(overview, "Phụ cấp dự án hàng tháng của bạn", projectMoney(allowance));
+
+        JSONArray teammates = p.optJSONArray("teammates");
+        overview.addView(text("Thành viên cùng dự án (" + (teammates != null ? teammates.length() : 0) + ")",
+                13, INK, true));
+        if (teammates == null || teammates.length() == 0) {
+            overview.addView(text("Chưa có thông tin thành viên.", 13, MUTED, false));
+        } else {
+            for (int i = 0; i < teammates.length(); i++) {
+                JSONObject tm = teammates.optJSONObject(i);
+                if (tm == null) continue;
+                boolean active = tm.optBoolean("active", str(tm, "leftDate").isEmpty());
+                String dept = str(tm, "departmentName");
+                String rowText = str(tm, "fullName") + " (" + str(tm, "employeeCode") + ") · "
+                        + projectRoleLabel(str(tm, "projectRole"))
+                        + (dept.isEmpty() ? "" : " · " + dept)
+                        + (active ? "" : " · Đã rời");
+                TextView tv = text("• " + rowText, 13, active ? INK : MUTED, false);
+                ((LinearLayout.LayoutParams) tv.getLayoutParams()).bottomMargin = dp(4);
+                overview.addView(tv);
+            }
+        }
+
+        // 2. Hai nút thao tác nhanh nổi bật
+        LinearLayout actions = card("Báo cáo & Phản hồi nhanh");
+        actions.addView(text("Cập nhật tiến độ định kỳ hoặc báo cáo sự cố để Trưởng dự án & HR xử lý kịp thời.",
+                12, MUTED, false));
+        button(actions, "Gửi báo cáo tiến độ", true, () -> openProjectReportDialog(projectId, progress));
+        MaterialButton issueBtn = button(actions, "Báo cáo phát sinh / Rủi ro", false,
+                () -> openProjectIssueDialog(projectId));
+        issueBtn.setStrokeWidth(dp(1));
+        issueBtn.setStrokeColor(android.content.res.ColorStateList.valueOf(0xffb91c1c));
+        issueBtn.setTextColor(0xffb91c1c);
+
+        // 3. Khu vực "Công việc của tôi" (Tasks)
+        LinearLayout tasksCard = card("Công việc của tôi (" + tasks.length() + ")");
+        if (tasks.length() == 0) {
+            tasksCard.addView(text("Bạn chưa được giao đầu việc nào trong dự án này.", 13, MUTED, false));
+        } else {
+            tasksCard.addView(text("Chạm vào đầu việc để cập nhật trạng thái và dán link sản phẩm bàn giao.",
+                    12, MUTED, false));
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task == null) continue;
+                renderProjectTaskItem(tasksCard, projectId, task);
+            }
+        }
+
+        // 4. Báo cáo tiến độ gần nhất của dự án
+        LinearLayout reportsCard = card("Báo cáo tiến độ gần nhất (" + reports.length() + ")");
+        if (reports.length() == 0) {
+            reportsCard.addView(text("Chưa có báo cáo tiến độ nào cho dự án này.", 13, MUTED, false));
+        } else {
+            int limit = Math.min(reports.length(), 15);
+            for (int i = 0; i < limit; i++) {
+                JSONObject r = reports.optJSONObject(i);
+                if (r == null) continue;
+                renderProjectReportItem(reportsCard, r);
+            }
+        }
+
+        // 5. Vấn đề phát sinh & Rủi ro của dự án
+        LinearLayout issuesCard = card("Vấn đề phát sinh & Rủi ro (" + issues.length() + ")");
+        if (issues.length() == 0) {
+            issuesCard.addView(text("Hiện chưa có vấn đề phát sinh hoặc rủi ro nào được ghi nhận.",
+                    13, MUTED, false));
+        } else {
+            for (int i = 0; i < issues.length(); i++) {
+                JSONObject issue = issues.optJSONObject(i);
+                if (issue == null) continue;
+                renderProjectIssueItem(issuesCard, issue);
+            }
+        }
+    }
+
+    private void renderProjectTaskItem(LinearLayout parent, long projectId, JSONObject task) {
+        String title = str(task, "title");
+        String desc = str(task, "description");
+        String taskStatus = str(task, "status");
+        String priority = str(task, "priority");
+        String dueDate = str(task, "dueDate");
+        String deliverableUrl = str(task, "deliverableUrl");
+        boolean overdue = !dueDate.isEmpty() && !"HOAN_THANH".equals(taskStatus)
+                && dueDate.compareTo(today().toString()) < 0;
+
+        LinearLayout itemBox = column();
+        itemBox.setBackground(rounded(overdue ? 0xfffff4f4 : 0xfff5f8fc, 10));
+        itemBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        itemBox.setLayoutParams(lp);
+
+        itemBox.addView(text(title, 14, INK, true));
+        badge(itemBox, projectTaskStatusLabel(taskStatus) + " · Ưu tiên " + projectPriorityLabel(priority),
+                projectTaskBadgeState(taskStatus));
+        if (!desc.isEmpty()) {
+            itemBox.addView(text(desc, 12, MUTED, false));
+        }
+        if (!dueDate.isEmpty()) {
+            itemBox.addView(text("Hạn chót: " + projectDate(dueDate) + (overdue ? " (Quá hạn)" : ""),
+                    12, overdue ? 0xffb91c1c : MUTED, overdue));
+        }
+        if (!deliverableUrl.isEmpty()) {
+            itemBox.addView(text("Sản phẩm bàn giao: " + deliverableUrl, 12, BLUE, false));
+        }
+        itemBox.setOnClickListener(v -> {
+            if (!writing) openTaskStatusDialog(projectId, task);
+        });
+        button(itemBox, "Cập nhật trạng thái & bàn giao", false, () -> openTaskStatusDialog(projectId, task));
+        parent.addView(itemBox);
+    }
+
+    private void renderProjectReportItem(LinearLayout parent, JSONObject r) {
+        LinearLayout itemBox = column();
+        itemBox.setBackground(rounded(0xfff5f8fc, 10));
+        itemBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        itemBox.setLayoutParams(lp);
+
+        String header = str(r, "reporterName") + " (" + str(r, "reporterCode") + ") · "
+                + projectDate(str(r, "reportDate"));
+        itemBox.addView(text(header, 13, INK, true));
+        badge(itemBox, "Tiến độ báo cáo: " + r.optInt("progressPercent", 0) + "%", "DA_XAC_NHAN");
+        itemBox.addView(text("Đã thực hiện: " + str(r, "workDone"), 13, INK, false));
+
+        String nextPlan = str(r, "nextPlan");
+        if (!nextPlan.isEmpty()) {
+            itemBox.addView(text("Kế hoạch tiếp: " + nextPlan, 12, MUTED, false));
+        }
+        String blockers = str(r, "blockers");
+        if (!blockers.isEmpty()) {
+            TextView blk = text("Khó khăn / vướng mắc: " + blockers, 12, 0xffa32b32, true);
+            blk.setBackground(rounded(0xffffefef, 6));
+            blk.setPadding(dp(8), dp(6), dp(8), dp(6));
+            itemBox.addView(blk);
+        }
+        parent.addView(itemBox);
+    }
+
+    private void renderProjectIssueItem(LinearLayout parent, JSONObject issue) {
+        String severity = str(issue, "severity");
+        String issueStatus = str(issue, "status");
+        String issueType = str(issue, "issueType");
+
+        LinearLayout itemBox = column();
+        itemBox.setBackground(rounded("NGHIEM_TRONG".equals(severity) && !"DA_GIAI_QUYET".equals(issueStatus)
+                ? 0xfffff1f2 : 0xfff5f8fc, 10));
+        itemBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        itemBox.setLayoutParams(lp);
+
+        itemBox.addView(text(str(issue, "title"), 14, INK, true));
+        badge(itemBox,
+                projectIssueTypeLabel(issueType) + " · Mức " + projectIssueSeverityLabel(severity)
+                        + " · " + projectIssueStatusLabel(issueStatus),
+                projectIssueBadgeState(severity, issueStatus));
+
+        String desc = str(issue, "description");
+        if (!desc.isEmpty()) {
+            itemBox.addView(text(desc, 12, INK, false));
+        }
+        String reporter = str(issue, "reportedByName");
+        String assignee = str(issue, "assigneeName");
+        itemBox.addView(text("Báo cáo: " + (reporter.isEmpty() ? "—" : reporter)
+                + (assignee.isEmpty() ? "" : " · Phụ trách xử lý: " + assignee), 12, MUTED, false));
+
+        String resolution = str(issue, "resolutionNote");
+        if (!resolution.isEmpty()) {
+            itemBox.addView(text("Hướng xử lý: " + resolution, 12, 0xff137957, true));
+        }
+        parent.addView(itemBox);
+    }
+
+    private void openTaskStatusDialog(long projectId, JSONObject task) {
+        long taskId = task.optLong("taskId", 0L);
+        String currentStatus = str(task, "status");
+        String currentUrl = str(task, "deliverableUrl");
+
+        LinearLayout box = form();
+        box.addView(text(str(task, "title"), 15, INK, true));
+        String desc = str(task, "description");
+        if (!desc.isEmpty()) {
+            box.addView(text(desc, 12, MUTED, false));
+        }
+        box.addView(text("Chọn trạng thái công việc", 12, MUTED, true));
+
+        final String[] statusCodes = "HOAN_THANH".equals(currentStatus)
+                ? new String[] { "CAN_LAM", "DANG_LAM", "CHO_DUYET", "HOAN_THANH" }
+                : new String[] { "CAN_LAM", "DANG_LAM", "CHO_DUYET" };
+        final String[] statusLabels = "HOAN_THANH".equals(currentStatus)
+                ? new String[] { "Cần làm", "Đang làm", "Chờ duyệt", "Hoàn thành" }
+                : new String[] { "Cần làm", "Đang làm", "Chờ duyệt (gửi nghiệm thu)" };
+
+        RadioGroup statusGroup = new RadioGroup(this);
+        statusGroup.setOrientation(RadioGroup.VERTICAL);
+        for (int i = 0; i < statusCodes.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(statusLabels[i]);
+            rb.setTag(statusCodes[i]);
+            rb.setTextColor(INK);
+            statusGroup.addView(rb);
+            if (statusCodes[i].equals(currentStatus)) {
+                statusGroup.check(rb.getId());
+            }
+        }
+        if (statusGroup.getCheckedRadioButtonId() == -1 && statusGroup.getChildCount() > 0) {
+            statusGroup.check(statusGroup.getChildAt(0).getId());
+        }
+        box.addView(statusGroup);
+
+        TextInputEditText urlInput = input(box, "Link sản phẩm bàn giao (tùy chọn)", currentUrl,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        TextView notice = text("", 12, 0xffa32b32, false);
+        box.addView(notice);
+
+        dialog("Cập nhật công việc", box, "Lưu cập nhật", d -> {
+            int checkedId = statusGroup.getCheckedRadioButtonId();
+            View checkedView = statusGroup.findViewById(checkedId);
+            if (checkedView == null || checkedView.getTag() == null) {
+                notice.setText("Vui lòng chọn trạng thái đầu việc.");
+                return;
+            }
+            String chosenStatus = String.valueOf(checkedView.getTag());
+            String url = value(urlInput);
+            if (url.length() > 500) {
+                urlInput.setError("Đường dẫn tối đa 500 ký tự.");
+                urlInput.requestFocus();
+                return;
+            }
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("status", chosenStatus);
+                payload.put("deliverableUrl", url.isEmpty() ? JSONObject.NULL : url);
+            } catch (JSONException ignored) {
+            }
+            submitProjectAction(d, notice, "Đã cập nhật trạng thái công việc.",
+                    () -> api.updateMyProjectTaskStatus(projectId, taskId, session.token(), payload));
+        });
+    }
+
+    private void openProjectReportDialog(long projectId, int currentProgress) {
+        LinearLayout box = form();
+        TextInputEditText progressInput = input(box, "Tiến độ hoàn thành mới (0–100%)",
+                String.valueOf(currentProgress), InputType.TYPE_CLASS_NUMBER);
+        TextInputEditText workDoneInput = input(box, "Công việc đã làm *", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        TextInputEditText nextPlanInput = input(box, "Kế hoạch tiếp theo", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        TextInputEditText blockersInput = input(box, "Khó khăn / Vướng mắc", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        TextView notice = text("", 12, 0xffa32b32, false);
+        box.addView(notice);
+
+        dialog("Gửi báo cáo tiến độ", box, "Gửi báo cáo", d -> {
+            notice.setText("");
+            String rawPct = value(progressInput);
+            int pct;
+            try {
+                pct = Integer.parseInt(rawPct);
+            } catch (Exception ex) {
+                progressInput.setError("Nhập số nguyên từ 0 đến 100.");
+                progressInput.requestFocus();
+                return;
+            }
+            if (pct < 0 || pct > 100) {
+                progressInput.setError("Tiến độ phải nằm trong khoảng 0 đến 100%.");
+                progressInput.requestFocus();
+                return;
+            }
+            String workDone = value(workDoneInput);
+            if (workDone.isEmpty()) {
+                workDoneInput.setError("Vui lòng nhập công việc đã làm.");
+                workDoneInput.requestFocus();
+                return;
+            }
+            String nextPlan = value(nextPlanInput);
+            String blockers = value(blockersInput);
+
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("reportDate", today().toString());
+                payload.put("progressPercent", pct);
+                payload.put("workDone", workDone);
+                if (!nextPlan.isEmpty()) payload.put("nextPlan", nextPlan);
+                if (!blockers.isEmpty()) payload.put("blockers", blockers);
+            } catch (JSONException ignored) {
+            }
+            submitProjectAction(d, notice, "Đã gửi báo cáo tiến độ dự án.",
+                    () -> api.createMyProjectReport(projectId, session.token(), payload));
+        });
+    }
+
+    private void openProjectIssueDialog(long projectId) {
+        LinearLayout box = form();
+        TextInputEditText titleInput = input(box, "Tiêu đề phát sinh / rủi ro *", "", InputType.TYPE_CLASS_TEXT);
+        TextInputEditText descInput = input(box, "Mô tả chi tiết", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+
+        box.addView(text("Phân loại", 12, MUTED, true));
+        RadioGroup typeGroup = new RadioGroup(this);
+        typeGroup.setOrientation(RadioGroup.HORIZONTAL);
+        String[] typeCodes = { "PHAT_SINH", "RUI_RO" };
+        String[] typeLabels = { "Vấn đề phát sinh", "Rủi ro" };
+        for (int i = 0; i < typeCodes.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(typeLabels[i]);
+            rb.setTag(typeCodes[i]);
+            rb.setTextColor(INK);
+            typeGroup.addView(rb);
+            if (i == 0) typeGroup.check(rb.getId());
+        }
+        box.addView(typeGroup);
+
+        box.addView(text("Mức độ nghiêm trọng", 12, MUTED, true));
+        RadioGroup sevGroup = new RadioGroup(this);
+        sevGroup.setOrientation(RadioGroup.VERTICAL);
+        String[] sevCodes = { "THAP", "TRUNG_BINH", "CAO", "NGHIEM_TRONG" };
+        String[] sevLabels = { "Thấp", "Trung bình", "Cao", "Nghiêm trọng" };
+        for (int i = 0; i < sevCodes.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(sevLabels[i]);
+            rb.setTag(sevCodes[i]);
+            rb.setTextColor("NGHIEM_TRONG".equals(sevCodes[i]) ? 0xffb91c1c : INK);
+            sevGroup.addView(rb);
+            if ("TRUNG_BINH".equals(sevCodes[i])) sevGroup.check(rb.getId());
+        }
+        box.addView(sevGroup);
+
+        TextView notice = text("", 12, 0xffa32b32, false);
+        box.addView(notice);
+
+        dialog("Báo cáo phát sinh / Rủi ro", box, "Gửi báo cáo", d -> {
+            notice.setText("");
+            String issueTitle = value(titleInput);
+            if (issueTitle.isEmpty()) {
+                titleInput.setError("Vui lòng nhập tiêu đề sự cố hoặc rủi ro.");
+                titleInput.requestFocus();
+                return;
+            }
+            View typeBtn = typeGroup.findViewById(typeGroup.getCheckedRadioButtonId());
+            View sevBtn = sevGroup.findViewById(sevGroup.getCheckedRadioButtonId());
+            String issueType = typeBtn != null && typeBtn.getTag() != null
+                    ? String.valueOf(typeBtn.getTag()) : "PHAT_SINH";
+            String severity = sevBtn != null && sevBtn.getTag() != null
+                    ? String.valueOf(sevBtn.getTag()) : "TRUNG_BINH";
+            String desc = value(descInput);
+
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("title", issueTitle);
+                if (!desc.isEmpty()) payload.put("description", desc);
+                payload.put("issueType", issueType);
+                payload.put("severity", severity);
+            } catch (JSONException ignored) {
+            }
+            submitProjectAction(d, notice, "Đã gửi báo cáo phát sinh / rủi ro cho Trưởng dự án và HR.",
+                    () -> api.createMyProjectIssue(projectId, session.token(), payload));
+        });
+    }
+
+    private void submitProjectAction(
+            androidx.appcompat.app.AlertDialog dialogRef,
+            TextView notice,
+            String successToast,
+            Work work) {
+        if (writing) return;
+        writing = true;
+        loading.setVisibility(View.VISIBLE);
+        navigation.setEnabled(false);
+        dialogRef.setCancelable(false);
+        dialogRef.getButton(-1).setEnabled(false);
+        dialogRef.getButton(-2).setEnabled(false);
+        notice.setTextColor(MUTED);
+        notice.setText("Đang gửi dữ liệu…");
+
+        executor.execute(() -> {
+            try {
+                work.run();
+                if (api != null) api.clearCache();
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    writing = false;
+                    loading.setVisibility(View.GONE);
+                    navigation.setEnabled(true);
+                    dialogRef.dismiss();
+                    toast(successToast);
+                    render();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    writing = false;
+                    loading.setVisibility(View.GONE);
+                    navigation.setEnabled(true);
+                    dialogRef.setCancelable(true);
+                    dialogRef.getButton(-1).setEnabled(true);
+                    dialogRef.getButton(-2).setEnabled(true);
+                    if (e instanceof HrmApi.ApiException && ((HrmApi.ApiException) e).status == 401) {
+                        dialogRef.dismiss();
+                        session.clearSession();
+                        signOutLocal();
+                        return;
+                    }
+                    notice.setTextColor(0xffa32b32);
+                    notice.setText(HrmApi.message(e));
+                });
+            }
+        });
+    }
+
+    private void projectProgressBar(LinearLayout box, int progress) {
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(Math.max(0, Math.min(100, progress)));
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffdce7f3));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(10));
+        lp.bottomMargin = dp(10);
+        bar.setLayoutParams(lp);
+        box.addView(bar);
+    }
+
+    private String projectStatusLabel(String status) {
+        switch (status) {
+            case "DANG_THUC_HIEN": return "Đang thực hiện";
+            case "CHUAN_BI": return "Chuẩn bị";
+            case "HOAN_THANH": return "Hoàn thành";
+            default: return status.isEmpty() ? "—" : status;
+        }
+    }
+
+    private String projectStatusBadgeState(String status) {
+        if ("CHUAN_BI".equals(status)) return "CHO_DUYET";
+        return "DA_XAC_NHAN";
+    }
+
+    private String projectRoleLabel(String role) {
+        if ("TRUONG_DU_AN".equals(role)) return "Trưởng dự án";
+        if ("THANH_VIEN".equals(role)) return "Thành viên";
+        return role.isEmpty() ? "Thành viên" : role;
+    }
+
+    private String projectPriorityLabel(String priority) {
+        switch (priority) {
+            case "THAP": return "Thấp";
+            case "CAO": return "Cao";
+            case "KHAN_CAP": return "Khẩn cấp";
+            default: return "Trung bình";
+        }
+    }
+
+    private String projectTaskStatusLabel(String status) {
+        switch (status) {
+            case "CAN_LAM": return "Cần làm";
+            case "DANG_LAM": return "Đang làm";
+            case "CHO_DUYET": return "Chờ duyệt";
+            case "HOAN_THANH": return "Hoàn thành";
+            default: return status.isEmpty() ? "—" : status;
+        }
+    }
+
+    private String projectTaskBadgeState(String status) {
+        if ("HOAN_THANH".equals(status)) return "DA_XAC_NHAN";
+        if ("CAN_LAM".equals(status)) return "CHUA_XAC_NHAN";
+        return "CHO_DUYET";
+    }
+
+    private String projectIssueTypeLabel(String type) {
+        return "RUI_RO".equals(type) ? "Rủi ro" : "Vấn đề phát sinh";
+    }
+
+    private String projectIssueSeverityLabel(String sev) {
+        switch (sev) {
+            case "THAP": return "Thấp";
+            case "CAO": return "Cao";
+            case "NGHIEM_TRONG": return "Nghiêm trọng";
+            default: return "Trung bình";
+        }
+    }
+
+    private String projectIssueStatusLabel(String status) {
+        switch (status) {
+            case "DANG_XU_LY": return "Đang xử lý";
+            case "DA_GIAI_QUYET": return "Đã giải quyết";
+            default: return "Đang mở";
+        }
+    }
+
+    private String projectIssueBadgeState(String severity, String status) {
+        if ("DA_GIAI_QUYET".equals(status)) return "DA_XAC_NHAN";
+        if ("NGHIEM_TRONG".equals(severity) || "CAO".equals(severity)) return "TU_CHOI";
+        return "DANG_XU_LY";
+    }
+
+    private String projectDate(String raw) {
+        if (raw == null || raw.isEmpty()) return "—";
+        try {
+            return LocalDate.parse(raw.length() >= 10 ? raw.substring(0, 10) : raw)
+                    .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        } catch (Exception ex) {
+            return raw;
+        }
+    }
+
+    private String projectMoney(double amount) {
+        java.text.NumberFormat fmt = java.text.NumberFormat.getIntegerInstance(new Locale("vi", "VN"));
+        return fmt.format(Math.round(amount)) + " đ";
     }
 
     private void signOutLocal() {

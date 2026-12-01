@@ -437,6 +437,7 @@ public class PayrollExecutionService {
             p.setFullName(rs.getString("full_name"));
             p.setBaseSalary(rs.getBigDecimal("base_salary"));
             p.setAllowances(new ArrayList<>());
+            p.setProjectAllowances(new ArrayList<>());
             return p;
         }, employeeId);
         if (list.isEmpty()) {
@@ -464,6 +465,7 @@ public class PayrollExecutionService {
                     rs.getString("calculation_basis")
             ));
         }, employeeId, periodEnd, periodStart);
+        loadProjectAllowancesIntoProfiles(Map.of(employeeId, p), periodStart, periodEnd);
         return p;
     }
 
@@ -473,6 +475,9 @@ public class PayrollExecutionService {
         }
         try {
             jdbc.update("""
+                IF NOT EXISTS (SELECT 1 FROM dbo.salary_components WHERE component_code = 'PHU_CAP_DU_AN')
+                    INSERT INTO dbo.salary_components(component_code, component_name, direction, is_active, created_at)
+                    VALUES ('PHU_CAP_DU_AN', N'Phụ cấp dự án', 'ADD', 1, SYSUTCDATETIME());
                 IF NOT EXISTS (SELECT 1 FROM dbo.salary_components WHERE component_code = 'THUONG')
                     INSERT INTO dbo.salary_components(component_code, component_name, direction, is_active, created_at)
                     VALUES ('THUONG', N'Tiền thưởng', 'ADD', 1, SYSUTCDATETIME());
@@ -581,6 +586,7 @@ public class PayrollExecutionService {
             p.setFullName(rs.getString("full_name"));
             p.setBaseSalary(rs.getBigDecimal("base_salary"));
             p.setAllowances(new ArrayList<>());
+            p.setProjectAllowances(new ArrayList<>());
             return p;
         }, periodEnd, periodStart, periodEnd, periodStart);
 
@@ -623,7 +629,59 @@ public class PayrollExecutionService {
             p.getAllowances().add(item);
         }, periodEnd, periodStart);
 
+        loadProjectAllowancesIntoProfiles(profileByEmp, periodStart, periodEnd);
+
         return profiles;
+    }
+
+    private void loadProjectAllowancesIntoProfiles(
+            Map<Long, EmployeeSalaryProfileDTO> profileByEmp,
+            LocalDate periodStart,
+            LocalDate periodEnd) {
+        if (jdbc == null || profileByEmp == null || profileByEmp.isEmpty()) {
+            return;
+        }
+        try {
+            Integer tableReady = jdbc.queryForObject(
+                    "SELECT CASE WHEN OBJECT_ID(N'dbo.project_members', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.projects', N'U') IS NOT NULL THEN 1 ELSE 0 END",
+                    Integer.class);
+            if (tableReady == null || tableReady == 0) {
+                return;
+            }
+            String projectSql = """
+                SELECT pm.employee_id,
+                       p.project_id,
+                       p.project_code,
+                       p.project_name,
+                       pm.project_role,
+                       pm.project_allowance
+                FROM dbo.project_members pm
+                JOIN dbo.projects p ON p.project_id = pm.project_id
+                WHERE pm.joined_date <= ?
+                  AND (pm.left_date IS NULL OR pm.left_date >= ?)
+                  AND pm.project_allowance > 0
+                ORDER BY pm.employee_id ASC, p.project_code ASC, pm.project_member_id ASC
+            """;
+            jdbc.query(projectSql, rs -> {
+                long empId = rs.getLong("employee_id");
+                EmployeeSalaryProfileDTO p = profileByEmp.get(empId);
+                if (p == null) {
+                    return;
+                }
+                if (p.getProjectAllowances() == null) {
+                    p.setProjectAllowances(new ArrayList<>());
+                }
+                p.getProjectAllowances().add(new EmployeeSalaryProfileDTO.ProjectAllowanceItemDTO(
+                        rs.getLong("project_id"),
+                        rs.getString("project_code"),
+                        rs.getString("project_name"),
+                        rs.getString("project_role"),
+                        rs.getBigDecimal("project_allowance")
+                ));
+            }, periodEnd, periodStart);
+        } catch (Exception ignored) {
+            // An toàn nếu database chưa chạy migration 005_projects_module.sql
+        }
     }
 
     // =========================================================================
@@ -1049,7 +1107,7 @@ public class PayrollExecutionService {
                    d.department_id, COALESCE(d.department_name, N'Chưa phân công') AS department_name,
                    COALESCE(pos.position_name, N'Chuyên viên / Nhân viên') AS position_name,
                    COALESCE((SELECT SUM(pl.amount) FROM dbo.payroll_lines pl
-                             WHERE pl.payroll_detail_id = pd.payroll_detail_id AND pl.direction_snapshot = 'ADD' AND pl.component_code_snapshot = 'PHU_CAP'), 0) AS total_allowance,
+                             WHERE pl.payroll_detail_id = pd.payroll_detail_id AND pl.direction_snapshot = 'ADD' AND pl.component_code_snapshot IN ('PHU_CAP', 'PHU_CAP_DU_AN')), 0) AS total_allowance,
                    COALESCE((SELECT SUM(pl.amount) FROM dbo.payroll_lines pl
                              WHERE pl.payroll_detail_id = pd.payroll_detail_id AND pl.direction_snapshot = 'ADD'
                                AND (pl.component_name_snapshot LIKE N'%thâm niên%' OR pl.explanation LIKE N'%thâm niên%')), 0) AS seniority_allowance,
@@ -1192,7 +1250,7 @@ public class PayrollExecutionService {
                    COUNT(DISTINCT pd.employee_id) AS emp_count,
                    COALESCE(SUM(CASE WHEN pl.component_code_snapshot = 'LUONG_CONG' THEN pl.amount ELSE 0 END), 0) AS work_sal,
                    COALESCE(SUM(CASE WHEN pl.component_code_snapshot = 'TANG_CA' THEN pl.amount ELSE 0 END), 0) AS ot_pay,
-                   COALESCE(SUM(CASE WHEN pl.component_code_snapshot = 'PHU_CAP' THEN pl.amount ELSE 0 END), 0) AS allow_pay,
+                   COALESCE(SUM(CASE WHEN pl.component_code_snapshot IN ('PHU_CAP', 'PHU_CAP_DU_AN') THEN pl.amount ELSE 0 END), 0) AS allow_pay,
                    COALESCE(SUM(CASE WHEN pl.component_code_snapshot = 'THUONG' THEN pl.amount ELSE 0 END), 0) AS bonus_pay,
                    COALESCE(SUM(CASE WHEN pl.direction_snapshot = 'ADD' THEN pl.amount ELSE 0 END), 0) AS gross_pay,
                    COALESCE(SUM(CASE WHEN pl.direction_snapshot = 'DEDUCT' THEN pl.amount ELSE 0 END), 0) AS deduct_pay

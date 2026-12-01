@@ -54,6 +54,39 @@ public final class HrmApi {
 
     public JSONObject get(String path,String token)throws Exception{return request(path,"GET",token,null);}
     public JSONObject send(String path,String method,String token,JSONObject body)throws Exception{return request(path,method,token,body);}
+
+    public JSONObject myProjects(String token) throws Exception {
+        return get("/api/me/projects", token);
+    }
+
+    public JSONObject myProjectTasks(long projectId, String token) throws Exception {
+        return get("/api/me/projects/" + projectId + "/tasks", token);
+    }
+
+    public JSONObject updateMyProjectTaskStatus(long projectId, long taskId, String token, JSONObject body) throws Exception {
+        String path = "/api/me/projects/" + projectId + "/tasks/" + taskId + "/status";
+        try {
+            return send(path, "PATCH", token, body);
+        } catch (ProtocolException ex) {
+            return send(path, "PUT", token, body);
+        }
+    }
+
+    public JSONObject myProjectReports(long projectId, String token) throws Exception {
+        return get("/api/me/projects/" + projectId + "/reports", token);
+    }
+
+    public JSONObject createMyProjectReport(long projectId, String token, JSONObject body) throws Exception {
+        return send("/api/me/projects/" + projectId + "/reports", "POST", token, body);
+    }
+
+    public JSONObject myProjectIssues(long projectId, String token) throws Exception {
+        return get("/api/me/projects/" + projectId + "/issues", token);
+    }
+
+    public JSONObject createMyProjectIssue(long projectId, String token, JSONObject body) throws Exception {
+        return send("/api/me/projects/" + projectId + "/issues", "POST", token, body);
+    }
     private JSONObject request(String path, String method, String token, JSONObject body) throws Exception {
         if (baseUrl == null || baseUrl.trim().isEmpty())
             throw new ApiException(0, "Chưa cấu hình địa chỉ máy chủ cho bản ứng dụng này.");
@@ -107,7 +140,7 @@ public final class HrmApi {
                         : status == 403 ? "Tài khoản không có quyền thực hiện thao tác."
                                 : status >= 500 ? "Máy chủ đang gặp lỗi. Vui lòng thử lại."
                                         : "Không thực hiện được yêu cầu (HTTP " + status + ").";
-                if(status==400||status==409){try{JSONObject problem=new JSONObject(text);String detail=problem.optString("loi_chi_tiet",problem.optString("detail",problem.optString("message","")));if(!detail.isEmpty()&&detail.length()<1000)message=detail;}catch(JSONException ignored){}}throw new ApiException(status, message);
+                if(status==400||status==403||status==404||status==409){try{JSONObject problem=new JSONObject(text);String detail=problem.optString("loi_chi_tiet",problem.optString("detail",problem.optString("message","")));if(!detail.isEmpty()&&detail.length()<1000)message=detail;}catch(JSONException ignored){}}throw new ApiException(status, message);
             }
             String trimmed = text.trim();
             if (cacheKey != null) {

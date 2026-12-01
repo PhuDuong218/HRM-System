@@ -222,6 +222,37 @@ public class PayrollCalculationEngine {
             }
         }
 
+        // 3B. PHỤ CẤP DỰ ÁN (TỰ ĐỘNG CỘNG TỪ dbo.project_members HIỆU LỰC TRONG KỲ)
+        if (profile.getProjectAllowances() != null) {
+            for (EmployeeSalaryProfileDTO.ProjectAllowanceItemDTO pa : profile.getProjectAllowances()) {
+                BigDecimal rawProjectAllowance = pa.getAmount() != null ? pa.getAmount() : BigDecimal.ZERO;
+                BigDecimal projectAllowance = rawProjectAllowance.setScale(
+                        PayrollConstants.MONEY_DECIMAL_SCALE, PayrollConstants.DEFAULT_ROUNDING_MODE);
+                if (projectAllowance.compareTo(BigDecimal.ZERO) > 0) {
+                    totalAllowance = totalAllowance.add(projectAllowance);
+                    String projectName = (pa.getProjectName() != null && !pa.getProjectName().isBlank())
+                            ? pa.getProjectName().trim()
+                            : "Dự án";
+                    String projectCode = (pa.getProjectCode() != null && !pa.getProjectCode().isBlank())
+                            ? pa.getProjectCode().trim()
+                            : "";
+                    String roleLabel = "TRUONG_DU_AN".equalsIgnoreCase(pa.getProjectRole())
+                            ? "Trưởng dự án"
+                            : "Thành viên";
+                    String projectTitle = projectCode.isEmpty()
+                            ? projectName
+                            : "[" + projectCode + "] " + projectName;
+                    String lineName = "Phụ cấp dự án: " + projectName;
+                    String explanation = "Phụ cấp tham gia dự án " + projectTitle + " (Vai trò: " + roleLabel + ")";
+
+                    lines.add(buildLine(
+                            payrollDetailId, lineNo++, "PHU_CAP_DU_AN", lineName, "ADD",
+                            BigDecimal.ONE, projectAllowance, BigDecimal.ONE, projectAllowance, explanation
+                    ));
+                }
+            }
+        }
+
         // 4. KHEN THƯỞNG ĐÃ DUYỆT TRONG KỲ
         BigDecimal bonusPay = (approvedBonusAmount != null && approvedBonusAmount.compareTo(BigDecimal.ZERO) > 0)
                 ? approvedBonusAmount.setScale(PayrollConstants.MONEY_DECIMAL_SCALE, PayrollConstants.DEFAULT_ROUNDING_MODE)

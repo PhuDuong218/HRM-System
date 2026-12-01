@@ -756,5 +756,11 @@ export const UI_EN: Record<string,string> = {
   "Đã thực thi": "Applied",
   "đơn.": "requests.",
   "Chưa đủ thời gian để cấp phép": "Not yet eligible for a leave grant",
-  "Đơn": "Request"
+  "Đơn": "Request",
+  "Quản lý Dự án": "Project management",
+  "Quản lý danh mục dự án, theo dõi tiến độ trạng thái, phân công Trưởng dự án / Thành viên và mức phụ cấp dự án hàng tháng.": "Manage project catalog, track status progress, assign project leads/members and monthly project allowances.",
+  "Tạo dự án mới": "Create project",
+  "Tìm kiếm dự án": "Search projects",
+  "Danh sách dự án": "Project list",
+  "Đang tải danh sách dự án…": "Loading projects…"
 };

@@ -46,6 +46,7 @@ export const navigation: NavigationItem[] = [
       { path: 'payslips', label: 'Phiếu lương' }
     ]
   },
+  { id: 'projects', path: 'projects', label: 'Quản lý Dự án', roles: ['ADMIN', 'HR'] },
   {
     id: 'organization', label: 'Danh mục dùng chung', children: [
       { path: 'departments', label: 'Phòng ban' },

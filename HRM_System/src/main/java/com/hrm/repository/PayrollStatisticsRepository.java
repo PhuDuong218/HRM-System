@@ -21,7 +21,7 @@ public interface PayrollStatisticsRepository extends Repository<PayrollDetail, L
                    count(distinct pd.employee_id) as employeeCount,
                    sum(case when pl.direction_snapshot = 'ADD'
                             then pl.amount else 0 end) as grossPayroll,
-                   sum(case when pl.direction_snapshot = 'ADD' and pl.component_code_snapshot = 'PHU_CAP'
+                   sum(case when pl.direction_snapshot = 'ADD' and pl.component_code_snapshot in ('PHU_CAP', 'PHU_CAP_DU_AN')
                             then pl.amount else 0 end) as allowances,
                    sum(case when pl.direction_snapshot = 'ADD' and pl.component_code_snapshot = 'THUONG'
                             then pl.amount else 0 end) as bonuses,

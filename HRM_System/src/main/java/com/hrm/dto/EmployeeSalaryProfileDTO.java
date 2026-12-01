@@ -10,6 +10,36 @@ public class EmployeeSalaryProfileDTO {
     private BigDecimal baseSalary;     // Lương cơ bản theo hợp đồng
     private String payBasis;           // THANG, NGAY, GIO
     private List<AllowanceItemDTO> allowances; // Danh sách phụ cấp hợp lệ
+    private List<ProjectAllowanceItemDTO> projectAllowances; // Phụ cấp theo dự án tham gia trong kỳ
+
+    public static class ProjectAllowanceItemDTO {
+        private Long projectId;
+        private String projectCode;
+        private String projectName;
+        private String projectRole;
+        private BigDecimal amount;
+
+        public ProjectAllowanceItemDTO() {}
+
+        public ProjectAllowanceItemDTO(Long projectId, String projectCode, String projectName, String projectRole, BigDecimal amount) {
+            this.projectId = projectId;
+            this.projectCode = projectCode;
+            this.projectName = projectName;
+            this.projectRole = projectRole;
+            this.amount = amount;
+        }
+
+        public Long getProjectId() { return projectId; }
+        public void setProjectId(Long projectId) { this.projectId = projectId; }
+        public String getProjectCode() { return projectCode; }
+        public void setProjectCode(String projectCode) { this.projectCode = projectCode; }
+        public String getProjectName() { return projectName; }
+        public void setProjectName(String projectName) { this.projectName = projectName; }
+        public String getProjectRole() { return projectRole; }
+        public void setProjectRole(String projectRole) { this.projectRole = projectRole; }
+        public BigDecimal getAmount() { return amount; }
+        public void setAmount(BigDecimal amount) { this.amount = amount; }
+    }
 
     public static class AllowanceItemDTO {
         private String allowanceCode;  // Ví dụ: AN_TRUA, XANG_XE
@@ -50,4 +80,6 @@ public class EmployeeSalaryProfileDTO {
     public void setPayBasis(String payBasis) { this.payBasis = payBasis; }
     public List<AllowanceItemDTO> getAllowances() { return allowances; }
     public void setAllowances(List<AllowanceItemDTO> allowances) { this.allowances = allowances; }
+    public List<ProjectAllowanceItemDTO> getProjectAllowances() { return projectAllowances; }
+    public void setProjectAllowances(List<ProjectAllowanceItemDTO> projectAllowances) { this.projectAllowances = projectAllowances; }
 }

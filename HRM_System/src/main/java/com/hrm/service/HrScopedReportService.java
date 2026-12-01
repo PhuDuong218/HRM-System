@@ -111,7 +111,7 @@ public class HrScopedReportService {
         List<BatchSummary> batches=db.query("""
             SELECT pp.period_id,pp.period_code,pp.period_start,pp.period_end,pb.batch_id,pb.version_no,COUNT(DISTINCT pd.employee_id),
              SUM(CASE WHEN pl.direction_snapshot='ADD' THEN pl.amount ELSE 0 END),
-             SUM(CASE WHEN pl.direction_snapshot='ADD' AND pl.component_code_snapshot='PHU_CAP' THEN pl.amount ELSE 0 END),
+             SUM(CASE WHEN pl.direction_snapshot='ADD' AND pl.component_code_snapshot IN ('PHU_CAP','PHU_CAP_DU_AN') THEN pl.amount ELSE 0 END),
              SUM(CASE WHEN pl.direction_snapshot='ADD' AND pl.component_code_snapshot='THUONG' THEN pl.amount ELSE 0 END),
              SUM(CASE WHEN pl.direction_snapshot='DEDUCT' THEN pl.amount ELSE 0 END)
             FROM dbo.payroll_periods pp JOIN dbo.payroll_batches pb ON pb.period_id=pp.period_id
