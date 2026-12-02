@@ -248,43 +248,96 @@
     @if (report.batches.length) {
       <!-- 3. HỆ THỐNG BIỂU ĐỒ TRỰC QUAN (BIỂU ĐỒ CỘT THEO KỲ/QUÝ & BIỂU ĐỒ CƠ CẤU QUỸ LƯƠNG) -->
       <div class="payroll-charts-grid">
-        <!-- BIỂU ĐỒ TRÁI: BIỂU ĐỒ CỘT SO SÁNH QUỸ LƯƠNG QUA CÁC KỲ (BẤM VÀO CỘT MỞ SUBFORM) -->
+        <!-- BIỂU ĐỒ TRÁI: BIỂU ĐỒ CỘT SO SÁNH QUỸ LƯƠNG THEO THÁNG HOẶC THEO QUÝ (3 THÁNG = 1 QUÝ) -->
         <article class="payroll-chart-card">
           <div class="payroll-chart-header">
             <div>
-              <h3>📊 Biểu đồ so sánh Quỹ lương theo Kỳ lương</h3>
-              <p>Bấm trực tiếp vào cột của kỳ lương bất kỳ để mở <strong>Subform bảng lương nhân viên</strong> bên dưới.</p>
+              <h3>{{ payrollChartMode === 'quarter' ? '📊 Biểu đồ tổng hợp Quỹ lương theo Quý' : '📊 Biểu đồ so sánh Quỹ lương theo Tháng' }}</h3>
+              <p>
+                @if (payrollChartMode === 'quarter') {
+                  Bấm vào cột Quý bất kỳ để lọc các kỳ lương thuộc quý đó và xem <strong>Subform chi tiết nhân viên</strong>.
+                } @else {
+                  Bấm trực tiếp vào cột của kỳ lương bất kỳ để mở <strong>Subform bảng lương nhân viên</strong> bên dưới.
+                }
+              </p>
             </div>
-            <div class="payroll-chart-legend-inline">
-              <span><i style="background:#1d4ed8"></i>Trước khấu trừ (Gross)</span>
-              <span><i style="background:#07558e"></i>Thực nhận (Net)</span>
-              <span><i style="background:#0284c7"></i>Phụ cấp</span>
-              <span><i style="background:#d97706"></i>Khấu trừ</span>
+            <div class="payroll-chart-actions">
+              <div class="payroll-chart-switch" role="group" aria-label="Chọn kiểu gom biểu đồ quỹ lương">
+                <button type="button" [class.active]="payrollChartMode === 'month'" [attr.aria-pressed]="payrollChartMode === 'month'" (click)="setPayrollChartMode('month')">Theo tháng</button>
+                <button type="button" [class.active]="payrollChartMode === 'quarter'" [attr.aria-pressed]="payrollChartMode === 'quarter'" (click)="setPayrollChartMode('quarter')">Theo quý</button>
+              </div>
+              <div class="payroll-chart-legend-inline">
+                <span><i style="background:#1d4ed8"></i>Trước khấu trừ (Gross)</span>
+                <span><i style="background:#07558e"></i>Thực nhận (Net)</span>
+                <span><i style="background:#0284c7"></i>Phụ cấp</span>
+                <span><i style="background:#d97706"></i>Khấu trừ</span>
+              </div>
             </div>
           </div>
 
-          <div class="payroll-bar-chart">
-            @for (bar of payrollChartBars; track bar.key) {
-              <button
-                type="button"
-                class="payroll-bar-group"
-                [class.is-active]="activePayrollBatch?.batchId === bar.batch.batchId"
-                (click)="loadPayrollEmployees(bar.batch, 0, true)"
-                [title]="'Bấm để xem chi tiết nhân viên kỳ ' + bar.label + ' — Gross: ' + cleanMoney(bar.gross) + ' đ | Net: ' + cleanMoney(bar.net) + ' đ | Phụ cấp: ' + cleanMoney(bar.allowances) + ' đ'">
-                <div class="payroll-bar-amount-top">{{ cleanMoney(bar.net) }} đ</div>
-                <div class="payroll-bars-Stage">
-                  <div class="p-bar p-bar-gross" [style.height.%]="bar.grossHeight" [title]="'Trước khấu trừ: ' + cleanMoney(bar.gross) + ' đ'"></div>
-                  <div class="p-bar p-bar-net" [style.height.%]="bar.netHeight" [title]="'Thực nhận: ' + cleanMoney(bar.net) + ' đ'"></div>
-                  @if (bar.allowHeight > 0) {
-                    <div class="p-bar p-bar-allow" [style.height.%]="bar.allowHeight" [title]="'Phụ cấp: ' + cleanMoney(bar.allowances) + ' đ'"></div>
-                  }
-                  @if (bar.deductHeight > 0) {
-                    <div class="p-bar p-bar-deduct" [style.height.%]="bar.deductHeight" [title]="'Khấu trừ: ' + cleanMoney(bar.deductions) + ' đ'"></div>
-                  }
-                </div>
-                <strong class="payroll-bar-label">{{ bar.label }}</strong>
-                <small class="payroll-bar-sub">{{ bar.subLabel }}</small>
-              </button>
+          <div class="payroll-bar-chart" [class.is-month-grid]="payrollChartMode === 'month' && payrollChartBars.length > 6">
+            @if (payrollChartMode === 'quarter') {
+              @for (qBar of payrollQuarterChartBars; track qBar.key) {
+                <button
+                  type="button"
+                  class="payroll-bar-group"
+                  [class.is-empty]="!qBar.batches.length"
+                  [class.is-active]="payrollSelection?.rowKey === 'chart-quarter' && payrollSelection?.columnKey === qBar.key"
+                  [disabled]="!qBar.batches.length"
+                  (click)="selectPayrollQuarterBar(qBar)"
+                  [title]="qBar.batches.length ? (qBar.label + ' (' + qBar.periodCodes.join(', ') + ') — Gross: ' + cleanMoney(qBar.gross) + ' đ | Net: ' + cleanMoney(qBar.net) + ' đ | Phụ cấp: ' + cleanMoney(qBar.allowances) + ' đ | Khấu trừ: ' + cleanMoney(qBar.deductions) + ' đ') : (qBar.label + ': Chưa có dữ liệu bảng lương đã chốt')">
+                  <div class="payroll-bar-amount-top" [class.text-muted]="!qBar.batches.length">
+                    {{ qBar.batches.length ? (cleanMoney(qBar.net) + ' đ') : '0 đ' }}
+                  </div>
+                  <div class="payroll-bars-Stage">
+                    @if (qBar.grossHeight > 0) {
+                      <div class="p-bar p-bar-gross" [style.height.%]="qBar.grossHeight" [title]="'Tổng trước khấu trừ ' + qBar.label + ': ' + cleanMoney(qBar.gross) + ' đ'"></div>
+                    }
+                    @if (qBar.netHeight > 0) {
+                      <div class="p-bar p-bar-net" [style.height.%]="qBar.netHeight" [title]="'Tổng thực nhận ' + qBar.label + ': ' + cleanMoney(qBar.net) + ' đ'"></div>
+                    }
+                    @if (qBar.allowHeight > 0) {
+                      <div class="p-bar p-bar-allow" [style.height.%]="qBar.allowHeight" [title]="'Tổng phụ cấp ' + qBar.label + ': ' + cleanMoney(qBar.allowances) + ' đ'"></div>
+                    }
+                    @if (qBar.deductHeight > 0) {
+                      <div class="p-bar p-bar-deduct" [style.height.%]="qBar.deductHeight" [title]="'Tổng khấu trừ ' + qBar.label + ': ' + cleanMoney(qBar.deductions) + ' đ'"></div>
+                    }
+                  </div>
+                  <strong class="payroll-bar-label">{{ qBar.label }}</strong>
+                  <small class="payroll-bar-sub">{{ qBar.subLabel }}</small>
+                </button>
+              }
+            } @else {
+              @for (bar of payrollChartBars; track bar.key) {
+                <button
+                  type="button"
+                  class="payroll-bar-group"
+                  [class.is-empty]="!bar.batch"
+                  [class.is-active]="!!bar.batch && activePayrollBatch?.batchId === bar.batch.batchId"
+                  [disabled]="!bar.batch"
+                  (click)="bar.batch && loadPayrollEmployees(bar.batch, 0, true)"
+                  [title]="bar.batch ? ('Kỳ ' + bar.periodCode + ' (' + bar.label + ') — Gross: ' + cleanMoney(bar.gross) + ' đ | Net: ' + cleanMoney(bar.net) + ' đ | Phụ cấp: ' + cleanMoney(bar.allowances) + ' đ | Khấu trừ: ' + cleanMoney(bar.deductions) + ' đ') : (bar.label + ': Chưa có bảng lương đã chốt')">
+                  <div class="payroll-bar-amount-top" [class.text-muted]="!bar.batch">
+                    {{ bar.batch ? (cleanMoney(bar.net) + ' đ') : '0 đ' }}
+                  </div>
+                  <div class="payroll-bars-Stage">
+                    @if (bar.grossHeight > 0) {
+                      <div class="p-bar p-bar-gross" [style.height.%]="bar.grossHeight" [title]="'Trước khấu trừ: ' + cleanMoney(bar.gross) + ' đ'"></div>
+                    }
+                    @if (bar.netHeight > 0) {
+                      <div class="p-bar p-bar-net" [style.height.%]="bar.netHeight" [title]="'Thực nhận: ' + cleanMoney(bar.net) + ' đ'"></div>
+                    }
+                    @if (bar.allowHeight > 0) {
+                      <div class="p-bar p-bar-allow" [style.height.%]="bar.allowHeight" [title]="'Phụ cấp: ' + cleanMoney(bar.allowances) + ' đ'"></div>
+                    }
+                    @if (bar.deductHeight > 0) {
+                      <div class="p-bar p-bar-deduct" [style.height.%]="bar.deductHeight" [title]="'Khấu trừ: ' + cleanMoney(bar.deductions) + ' đ'"></div>
+                    }
+                  </div>
+                  <strong class="payroll-bar-label">{{ bar.label }}</strong>
+                  <small class="payroll-bar-sub">{{ bar.subLabel }}</small>
+                </button>
+              }
             }
           </div>
         </article>

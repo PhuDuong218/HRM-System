@@ -119,6 +119,7 @@ export class ReportsPage implements OnInit {
   ];
   payrollGrouping: 'components' | 'periods' | 'quarters' | 'structure' | 'averages' = 'components';
   payrollGranularity: 'month' | 'quarter' | 'half' | 'year' = 'quarter';
+  payrollChartMode: 'month' | 'quarter' = 'month';
   payrollMetric: PayrollMetric = 'netPayroll';
   payrollQuarterFilter: 'all' | '1' | '2' | '3' | '4' = 'all';
   payrollQuickYear: number = new Date().getFullYear();
@@ -173,7 +174,13 @@ export class ReportsPage implements OnInit {
         this.filters = { ...this.filters, fromDate: from, toDate: to };
       }
       this.focusTarget = params?.get('focus') ?? '';
-      if (this.selected === 'payroll' && params?.get('grouping') === 'month') this.payrollGranularity = 'month';
+      if (this.selected === 'payroll' && params?.get('grouping') === 'month') {
+        this.payrollGranularity = 'month';
+        this.payrollChartMode = 'month';
+      } else if (this.selected === 'payroll' && params?.get('grouping') === 'quarter') {
+        this.payrollGranularity = 'quarter';
+        this.payrollChartMode = 'quarter';
+      }
     }
     this.loadDepartments();
     this.load();
@@ -673,6 +680,7 @@ export class ReportsPage implements OnInit {
   get payrollChartBars(): Array<{
     key: string;
     label: string;
+    periodCode: string;
     subLabel: string;
     gross: number;
     net: number;
@@ -682,30 +690,198 @@ export class ReportsPage implements OnInit {
     netHeight: number;
     allowHeight: number;
     deductHeight: number;
-    batch: PayrollBatch;
+    batch: PayrollBatch | null;
   }> {
-    const list = this.payrollDetailBatches;
-    const maxVal = Math.max(1, ...list.map(b => Number(b.totals.grossPayroll || 0)));
-    return list.map(b => {
-      const gross = Number(b.totals.grossPayroll || 0);
-      const net = Number(b.totals.netPayroll || 0);
-      const allowances = Number(b.totals.allowances || 0);
-      const deductions = Number(b.totals.deductions || 0);
+    const sourceBatches = this.payrollDetailBatches;
+    const byMonth = new Map<string, PayrollBatch[]>();
+    for (const b of sourceBatches) {
+      const ym = b.periodStart.slice(0, 7);
+      const list = byMonth.get(ym) ?? [];
+      list.push(b);
+      byMonth.set(ym, list);
+    }
+
+    const monthSlots: Array<{ year: number; month: number }> = [];
+    if (this.payrollSelection?.rowKey === 'chart-quarter') {
+      const m = /^(\d{4})-Q([1-4])$/.exec(this.payrollSelection.columnKey);
+      if (m) {
+        const y = Number(m[1]);
+        const startM = (Number(m[2]) - 1) * 3 + 1;
+        for (let mo = startM; mo < startM + 3; mo++) monthSlots.push({ year: y, month: mo });
+      }
+    }
+
+    if (!monthSlots.length) {
+      const fromStr = this.payrollReport?.fromDate ?? '';
+      const toStr = this.payrollReport?.toDate ?? '';
+      const fm = /^(\d{4})-(\d{2})/.exec(fromStr);
+      const tm = /^(\d{4})-(\d{2})/.exec(toStr);
+      const totalSpan = fm && tm ? (Number(tm[1]) - Number(fm[1])) * 12 + (Number(tm[2]) - Number(fm[2])) + 1 : 0;
+
+      if (fm && tm && totalSpan > 0 && totalSpan <= 24 && Number(fm[1]) >= 2000) {
+        let y = Number(fm[1]);
+        let mo = Number(fm[2]);
+        const endY = Number(tm[1]);
+        const endM = Number(tm[2]);
+        while (y < endY || (y === endY && mo <= endM)) {
+          monthSlots.push({ year: y, month: mo });
+          mo++;
+          if (mo > 12) { mo = 1; y++; }
+        }
+      } else if (sourceBatches.length) {
+        const years = [...new Set(sourceBatches.map(b => Number(b.periodStart.slice(0, 4))))].sort((a, b) => a - b);
+        for (const y of years) {
+          for (let mo = 1; mo <= 12; mo++) monthSlots.push({ year: y, month: mo });
+        }
+      }
+    }
+
+    const filteredSlots = this.payrollQuarterFilter === 'all'
+      ? monthSlots
+      : monthSlots.filter(s => Math.ceil(s.month / 3) === Number(this.payrollQuarterFilter));
+
+    const items = filteredSlots.map(({ year, month }) => {
+      const mm = String(month).padStart(2, '0');
+      const key = `${year}-${mm}`;
+      const matched = byMonth.get(key) ?? [];
+      const primary = matched.length ? matched[matched.length - 1] : null;
+      const gross = matched.reduce((s, b) => s + Number(b.totals.grossPayroll || 0), 0);
+      const net = matched.reduce((s, b) => s + Number(b.totals.netPayroll || 0), 0);
+      const allowances = matched.reduce((s, b) => s + Number(b.totals.allowances || 0), 0);
+      const deductions = matched.reduce((s, b) => s + Number(b.totals.deductions || 0), 0);
+      const empCount = matched.reduce((s, b) => s + (b.employeeCount || 0), 0);
       return {
-        key: `${b.batchId}`,
-        label: b.periodCode,
-        subLabel: `${b.employeeCount} NV · v${b.versionNo}`,
+        key,
+        label: `T${mm}/${year}`,
+        periodCode: primary ? primary.periodCode : key,
+        subLabel: primary ? `${empCount} NV · v${primary.versionNo}` : 'Chưa có',
         gross,
         net,
         allowances,
         deductions,
-        grossHeight: Math.max(6, Math.round((gross / maxVal) * 100)),
-        netHeight: Math.max(6, Math.round((net / maxVal) * 100)),
-        allowHeight: allowances > 0 ? Math.max(5, Math.round((allowances / maxVal) * 100)) : 0,
-        deductHeight: deductions > 0 ? Math.max(5, Math.round((deductions / maxVal) * 100)) : 0,
-        batch: b
+        batch: primary
       };
     });
+
+    const maxVal = Math.max(1, ...items.map(it => it.gross));
+    return items.map(it => ({
+      ...it,
+      grossHeight: it.gross > 0 ? Math.max(6, Math.round((it.gross / maxVal) * 100)) : 0,
+      netHeight: it.net > 0 ? Math.max(6, Math.round((it.net / maxVal) * 100)) : 0,
+      allowHeight: it.allowances > 0 ? Math.max(5, Math.round((it.allowances / maxVal) * 100)) : 0,
+      deductHeight: it.deductions > 0 ? Math.max(5, Math.round((it.deductions / maxVal) * 100)) : 0
+    }));
+  }
+
+  get payrollQuarterChartBars(): Array<{
+    key: string;
+    year: string;
+    quarter: number;
+    label: string;
+    subLabel: string;
+    periodCodes: string[];
+    gross: number;
+    net: number;
+    allowances: number;
+    bonuses: number;
+    deductions: number;
+    grossHeight: number;
+    netHeight: number;
+    allowHeight: number;
+    deductHeight: number;
+    batches: PayrollBatch[];
+  }> {
+    const batches = [...(this.payrollReport?.batches ?? [])].sort((a, b) =>
+      a.periodStart.localeCompare(b.periodStart) || a.periodId - b.periodId);
+    const grouped = new Map<string, PayrollBatch[]>();
+    for (const b of batches) {
+      const [year, monthStr] = b.periodStart.split('-');
+      const q = Math.ceil(Number(monthStr || 1) / 3);
+      const key = `${year}-Q${q}`;
+      const list = grouped.get(key) ?? [];
+      list.push(b);
+      grouped.set(key, list);
+    }
+
+    const quarterSlots: Array<{ year: number; quarter: number }> = [];
+    const fromStr = this.payrollReport?.fromDate ?? '';
+    const toStr = this.payrollReport?.toDate ?? '';
+    const fromMatch = /^(\d{4})-(\d{2})/.exec(fromStr);
+    const toMatch = /^(\d{4})-(\d{2})/.exec(toStr);
+
+    if (fromMatch && toMatch && Number(toMatch[1]) - Number(fromMatch[1]) <= 3 && Number(fromMatch[1]) >= 2000) {
+      let y = Number(fromMatch[1]);
+      let q = Math.ceil(Number(fromMatch[2]) / 3);
+      const endY = Number(toMatch[1]);
+      const endQ = Math.ceil(Number(toMatch[2]) / 3);
+      while (y < endY || (y === endY && q <= endQ)) {
+        quarterSlots.push({ year: y, quarter: q });
+        q++;
+        if (q > 4) { q = 1; y++; }
+      }
+    } else if (batches.length) {
+      const years = [...new Set(batches.map(b => Number(b.periodStart.slice(0, 4))))].sort((a, b) => a - b);
+      for (const y of years) {
+        for (let q = 1; q <= 4; q++) {
+          quarterSlots.push({ year: y, quarter: q });
+        }
+      }
+    }
+
+    const items = quarterSlots.map(({ year, quarter }) => {
+      const yearStr = String(year);
+      const key = `${yearStr}-Q${quarter}`;
+      const list = grouped.get(key) ?? [];
+      const gross = list.reduce((s, b) => s + Number(b.totals.grossPayroll || 0), 0);
+      const net = list.reduce((s, b) => s + Number(b.totals.netPayroll || 0), 0);
+      const allowances = list.reduce((s, b) => s + Number(b.totals.allowances || 0), 0);
+      const bonuses = list.reduce((s, b) => s + Number(b.totals.bonuses || 0), 0);
+      const deductions = list.reduce((s, b) => s + Number(b.totals.deductions || 0), 0);
+      const empCount = list.reduce((s, b) => s + (b.employeeCount || 0), 0);
+      return {
+        key,
+        year: yearStr,
+        quarter,
+        label: `Quý ${quarter}/${yearStr}`,
+        subLabel: list.length ? `${list.length} tháng · ${empCount} lượt NS` : 'Chưa có dữ liệu',
+        periodCodes: list.map(b => b.periodCode),
+        gross,
+        net,
+        allowances,
+        bonuses,
+        deductions,
+        batches: list
+      };
+    });
+    const maxVal = Math.max(1, ...items.map(it => it.gross));
+    return items.map(it => ({
+      ...it,
+      grossHeight: it.gross > 0 ? Math.max(6, Math.round((it.gross / maxVal) * 100)) : 0,
+      netHeight: it.net > 0 ? Math.max(6, Math.round((it.net / maxVal) * 100)) : 0,
+      allowHeight: it.allowances > 0 ? Math.max(5, Math.round((it.allowances / maxVal) * 100)) : 0,
+      deductHeight: it.deductions > 0 ? Math.max(5, Math.round((it.deductions / maxVal) * 100)) : 0
+    }));
+  }
+
+  setPayrollChartMode(mode: 'month' | 'quarter'): void {
+    this.payrollChartMode = mode;
+  }
+
+  selectPayrollQuarterBar(bar: { key: string; label: string; batches: PayrollBatch[] }): void {
+    if (!bar.batches.length) return;
+    if (this.payrollSelection?.rowKey === 'chart-quarter' && this.payrollSelection?.columnKey === bar.key) {
+      this.payrollSelection = null;
+      this.closePayrollEmployees();
+      return;
+    }
+    this.payrollQuarterFilter = 'all';
+    this.payrollSelection = {
+      rowKey: 'chart-quarter',
+      columnKey: bar.key,
+      label: `${bar.label} (${bar.batches.length} tháng)`,
+      batches: bar.batches
+    };
+    this.loadPayrollEmployees(bar.batches[bar.batches.length - 1], 0, true);
   }
 
   get filteredPayrollEmployeeItems(): PayrollEmployee[] {
@@ -728,12 +904,15 @@ export class ReportsPage implements OnInit {
   setPayrollGrouping(value: string): void {
     if (!['components', 'periods', 'quarters', 'structure', 'averages'].includes(value)) return;
     this.payrollGrouping = value as 'components' | 'periods' | 'quarters' | 'structure' | 'averages';
+    if (value === 'quarters') this.payrollChartMode = 'quarter';
     this.buildPayrollMatrix();
   }
 
   setPayrollGranularity(value: string): void {
     if (value !== 'month' && value !== 'quarter' && value !== 'half' && value !== 'year') return;
     this.payrollGranularity = value;
+    if (value === 'quarter') this.payrollChartMode = 'quarter';
+    else if (value === 'month') this.payrollChartMode = 'month';
     this.buildPayrollMatrix();
   }
 

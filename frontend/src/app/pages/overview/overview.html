@@ -129,19 +129,88 @@
     <article class="chart-card" [class.report-card]="isAdmin" (click)="openReport($event, 'payroll', 'payroll')">
       <div class="chart-header"><div><h2>@if (isAdmin) { <a routerLink="/reports" [queryParams]="reportLink('payroll', 'payroll')">Quỹ lương kỳ gần nhất</a> } @else { Quỹ lương kỳ gần nhất }</h2><p>Tỷ trọng khấu trừ và thực lĩnh trên tổng thu nhập.</p></div></div>
       @if (payrollState === 'ready' && batches.length) {
-        <label class="payroll-filters">
-          <span>Kỳ lương</span>
-          <select class="form-select form-select-sm" [ngModel]="selectedPayrollId" (ngModelChange)="selectPayroll($event)">
-            <option value="latest">Kỳ đã chốt gần nhất</option>
-            @for (batch of batches; track batch.batchId) {
-              <option [value]="batch.batchId">{{ batch.periodCode }}</option>
-            }
-          </select>
-        </label>
+        <div class="payroll-controls-bar">
+          <div class="payroll-mode-switch" role="group" aria-label="Chế độ xem quỹ lương">
+            <button type="button" [class.active]="payrollViewMode === 'month'" (click)="setPayrollViewMode('month')">Theo tháng</button>
+            <button type="button" [class.active]="payrollViewMode === 'quarter'" (click)="setPayrollViewMode('quarter')">Theo quý</button>
+          </div>
+          @if (payrollViewMode === 'month') {
+            <label class="payroll-filters">
+              <span>Kỳ lương</span>
+              <select class="form-select form-select-sm" [ngModel]="selectedPayrollId" (ngModelChange)="selectPayroll($event)">
+                <option value="latest">Kỳ đã chốt gần nhất</option>
+                @for (batch of batches; track batch.batchId) {
+                  <option [value]="batch.batchId">{{ batch.periodCode }}</option>
+                }
+              </select>
+            </label>
+          } @else {
+            <label class="payroll-filters">
+              <span>Chọn quý</span>
+              <select class="form-select form-select-sm" [ngModel]="selectedQuarterKey" (ngModelChange)="selectPayrollQuarter($event)">
+                <option value="latest">Quý gần nhất</option>
+                @for (q of payrollQuarters; track q.key) {
+                  <option [value]="q.key">{{ q.label }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
       }
       @if (payrollState === 'loading') { <p class="chart-state" role="status">Đang tải quỹ lương…</p> }
       @else if (payrollState === 'denied') { <p class="chart-state">Tài khoản chưa có quyền xem báo cáo quỹ lương.</p> }
       @else if (payrollState === 'error') { <p class="chart-state error" role="status">Không tải được báo cáo quỹ lương.</p> }
+      @else if (payrollViewMode === 'quarter' && selectedQuarter; as q) {
+        <p class="payroll-period">
+          <strong>{{ q.label }}</strong> ({{ q.monthCount }} tháng: {{ q.periodCodes.join(', ') }}) • {{ number(q.employeeCount) }} lượt nhân sự
+        </p>
+        @let netShare = payrollPercent(q.totals.netPayroll);
+        @let deductionShare = payrollPercent(q.totals.deductions);
+        <div class="donut-layout payroll-donut-layout">
+          <div class="donut payroll-donut" [style.background]="payrollGradient">
+            <div>
+              <small>Tổng thu nhập {{ q.label }}</small>
+              <strong>{{ money(q.totals.grossPayroll) }}</strong>
+            </div>
+          </div>
+          <ul class="chart-legend payroll-legend" aria-label="Cơ cấu quỹ lương theo quý">
+            <li>
+              <span class="legend-dot" [style.background]="payrollColors.net" aria-hidden="true"></span>
+              <span>Thực lĩnh<strong>{{ money(q.totals.netPayroll) }}</strong>
+                @if (netShare !== null) { <small>{{ number(netShare) }}%</small> }
+              </span>
+            </li>
+            <li>
+              <span class="legend-dot" [style.background]="payrollColors.deductions" aria-hidden="true"></span>
+              <span>Khấu trừ<strong>{{ money(q.totals.deductions) }}</strong>
+                @if (deductionShare !== null) { <small>{{ number(deductionShare) }}%</small> }
+              </span>
+            </li>
+            <li>
+              <span class="legend-dot" style="background:#0ea5e9" aria-hidden="true"></span>
+              <span>Phụ cấp<strong>{{ money(q.totals.allowances) }}</strong></span>
+            </li>
+          </ul>
+        </div>
+        @if (payrollQuarterBars.length > 0) {
+          <div class="overview-quarter-bars" aria-label="Biểu đồ so sánh các quý">
+            @for (bar of payrollQuarterBars; track bar.key) {
+              <button type="button" class="oq-bar-col" [class.is-active]="selectedQuarter.key === bar.key" [disabled]="!bar.summary" (click)="bar.summary && selectPayrollQuarter(bar.key)" [title]="bar.summary ? (bar.label + ': Tổng ' + money(bar.gross) + ' | Thực lĩnh ' + money(bar.net)) : (bar.label + ': Chưa có dữ liệu')">
+                <div class="oq-bar-stage">
+                  @if (bar.grossHeight > 0) {
+                    <span class="oq-bar oq-bar-gross" [style.height.%]="bar.grossHeight"></span>
+                  }
+                  @if (bar.netHeight > 0) {
+                    <span class="oq-bar oq-bar-net" [style.height.%]="bar.netHeight"></span>
+                  }
+                </div>
+                <strong>{{ bar.label }}</strong>
+                <small>{{ bar.monthCount ? (bar.monthCount + ' tháng') : 'Chưa có' }}</small>
+              </button>
+            }
+          </div>
+        }
+      }
       @else if (payroll; as batch) {
         <p class="payroll-period">{{ batch.periodCode }} • {{ date(batch.periodStart) }} – {{ date(batch.periodEnd) }} • {{ number(batch.employeeCount) }} nhân sự</p>
         @let netShare = payrollPercent(batch.totals.netPayroll);
