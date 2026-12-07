@@ -19,6 +19,10 @@ import org.springframework.web.server.ResponseStatusException;
  * Draft workflow for review against approved migration. Never alters original
  * schedule on submission.
  */
+/**
+ * Service quản lý quy trình gửi và phê duyệt/từ chối đơn xin đổi lịch làm việc (DOI_LICH).
+ * @Service đánh dấu bean tầng nghiệp vụ; mọi thao tác thay đổi dữ liệu đều được bọc giao dịch an toàn.
+ */
 @Service
 public class ScheduleChangeRequestService {
     private final JdbcTemplate db;
@@ -26,6 +30,9 @@ public class ScheduleChangeRequestService {
     private final DetailedWorkTimeService detailed;
     private final ScheduleWritePermissionService writePermission;
 
+    /**
+     * Khởi tạo service với JdbcTemplate và các service kiểm tra quy tắc, phân quyền và cập nhật chi tiết ca làm.
+     */
     public ScheduleChangeRequestService(JdbcTemplate db, ScheduleChangePolicy policy,
             DetailedWorkTimeService detailed, ScheduleWritePermissionService writePermission) {
         this.db = db;
@@ -34,17 +41,32 @@ public class ScheduleChangeRequestService {
         this.writePermission = writePermission;
     }
 
+    /**
+     * Chức năng: Hàm hỗ trợ tạo ngoại lệ HTTP 409 Conflict khi xảy ra xung đột trạng thái nghiệp vụ.
+     * Đầu vào & Kết quả: Nhận thông điệp lỗi và trả về ResponseStatusException.
+     */
     private static ResponseStatusException conflict(String text) {
         return new ResponseStatusException(HttpStatus.CONFLICT, text);
     }
 
+    /**
+     * Chức năng: Hàm hỗ trợ tạo ngoại lệ HTTP 403 Forbidden khi người dùng không đủ quyền thao tác đơn đổi lịch.
+     * Đầu vào & Kết quả: Trả về ResponseStatusException mã FORBIDDEN.
+     */
     private static ResponseStatusException forbidden() {
         return new ResponseStatusException(HttpStatus.FORBIDDEN, "Schedule change permission denied");
     }
 
+    /**
+     * Record nội bộ lưu thông tin tài khoản đang hoạt động (ID tài khoản, ID nhân viên, mã vai trò) đối chiếu từ DB.
+     */
     private record LiveActor(long accountId, Long employeeId, String role) {
     }
 
+    /**
+     * Chức năng: Xác thực lại tài khoản đang đăng nhập trực tiếp từ bảng accounts và roles trong DB.
+     * Đầu vào & Kết quả: Nhận AuthenticatedAccount; trả về LiveActor nếu hợp lệ hoặc ném 403 nếu tài khoản bị khóa/sai lệch quyền.
+     */
     private LiveActor active(AuthenticatedAccount principal) {
         if (principal == null || principal.accountId() == null)
             throw forbidden();
@@ -56,16 +78,23 @@ public class ScheduleChangeRequestService {
         if (actors.size() != 1)
             throw forbidden();
         LiveActor a = actors.get(0);
+        // Đối chiếu lại employeeId và roleCode thực tế trong DB phòng trường hợp quyền vừa thay đổi
         if (!Objects.equals(a.employeeId(), principal.employeeId()) || !a.role().equals(principal.roleCode()))
             throw forbidden();
         return a;
     }
 
+    /**
+     * Chức năng: Tiếp nhận đơn xin đổi lịch làm việc mới (chưa làm thay đổi lịch gốc tại thời điểm gửi).
+     * Đầu vào / Annotation: principal (người gửi), proposal (thông tin lịch đề xuất); @Transactional("scheduleTransactionManager") khóa lịch gốc và tạo đơn nguyên tử.
+     * Xử lý & Kết quả: Kiểm tra quyền sở hữu lịch, trạng thái VERIFIED của giờ nghỉ, gọi policy.validateProposal, kiểm tra chưa có đơn chờ duyệt, lưu đơn + chi tiết + giờ nghỉ + audit log và trả về request_id.
+     */
     @Transactional("scheduleTransactionManager")
     public long submit(AuthenticatedAccount principal, Proposal proposal) {
         LiveActor actor = active(principal);
         if (proposal == null || proposal.scheduleId() <= 0)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing proposal");
+        // Chỉ nhân viên hoặc HR (có gắn hồ sơ nhân viên) mới được gửi đơn xin đổi lịch cá nhân
         if (actor.employeeId() == null || !(actor.role().equals("EMPLOYEE") || actor.role().equals("HR")))
             throw forbidden();
         // HR may propose a change for their OWN schedule, independent of HR department
@@ -82,6 +111,7 @@ public class ScheduleChangeRequestService {
         if (owned.size() != 1)
             throw forbidden();
         ScheduleView original = owned.get(0);
+        // Lịch làm việc cũ chưa xác minh chi tiết giờ nghỉ thì không được phép đổi lịch
         if (!"VERIFIED".equals(db.queryForObject("""
                 SELECT break_detail_status FROM dbo.work_schedules WITH(UPDLOCK,HOLDLOCK) WHERE schedule_id=?
                 """, String.class, proposal.scheduleId())))
@@ -92,6 +122,7 @@ public class ScheduleChangeRequestService {
                 JOIN dbo.employee_requests r ON r.request_id=d.request_id
                 WHERE d.schedule_id=? AND r.status='CHO_DUYET'
                 """, Long.class, proposal.scheduleId());
+        // Mỗi lịch làm việc chỉ được tồn tại tối đa một đơn đổi lịch đang chờ duyệt
         if (pending != null && pending > 0)
             throw conflict("Schedule change already pending");
         String code = "SCH-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
@@ -119,6 +150,11 @@ public class ScheduleChangeRequestService {
      * Atomic approval: invalidates an early check-in with audit, then updates the
      * same schedule.
      */
+    /**
+     * Chức năng: Phê duyệt hoặc từ chối đơn xin đổi lịch (DOI_LICH) một cách nguyên tử.
+     * Đầu vào / Annotation: principal (người duyệt), requestId (ID đơn), approve (true = duyệt, false = từ chối), rejectReason (lý do từ chối); @Transactional("scheduleTransactionManager") khóa đơn, lịch và chấm công liên quan.
+     * Xử lý & Kết quả: Kiểm tra quyền ADMIN/HR và phạm vi quản lý qua ScheduleWritePermissionService, tự động hết hạn nếu đã vào ca gốc; nếu duyệt sẽ vô hiệu hóa check-in sớm (nếu có) kèm audit log, cập nhật lịch qua DetailedWorkTimeService và chốt trạng thái DA_DUYET.
+     */
     @Transactional("scheduleTransactionManager")
     public void decide(AuthenticatedAccount principal, long requestId, boolean approve, String rejectReason) {
         LiveActor actor = active(principal);
@@ -140,6 +176,7 @@ public class ScheduleChangeRequestService {
         long employee = (Long) r[0], schedule = (Long) r[2];
         if (!"CHO_DUYET".equals(r[1]))
             throw conflict("Request already closed");
+        // Cấm người duyệt tự phê duyệt hoặc từ chối đơn đổi lịch của chính bản thân mình
         if (Objects.equals(actor.employeeId(), employee))
             throw forbidden();
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -159,11 +196,13 @@ public class ScheduleChangeRequestService {
         ScheduleInput authorize = new ScheduleInput(employee, (Long) r[5], (LocalDateTime) r[6],
                 (LocalDateTime) r[7], 0, "Reviewed schedule change");
         writePermission.requireUpdate(principal, oldSchedule, authorize);
+        // Nếu tại thời điểm duyệt mà ca gốc đã bắt đầu thì tự động chuyển đơn sang hết hiệu lực
         if (!now.isBefore((LocalDateTime) r[3])) {
             expire(requestId);
             audit(actor.accountId(), requestId, "SCHEDULE_CHANGE_EXPIRED", "Original shift started");
             return;
         }
+        // Nhánh từ chối đơn: bắt buộc phải có lý do từ chối và ghi audit log
         if (!approve) {
             if (rejectReason == null || rejectReason.isBlank())
                 throw conflict("Rejection reason required");
@@ -171,6 +210,7 @@ public class ScheduleChangeRequestService {
             audit(actor.accountId(), requestId, "SCHEDULE_CHANGE_REJECT", rejectReason);
             return;
         }
+        // Kiểm tra row_version để chắc chắn lịch gốc chưa bị sửa đổi kể từ lúc nhân viên gửi đơn
         if (!Arrays.equals((byte[]) currentRows.get(0)[1], (byte[]) r[8]))
             throw conflict("Original schedule changed since submission");
         if (!oldSchedule.plannedStart().equals(r[3]) || !oldSchedule.plannedEnd().equals(r[4])
@@ -186,6 +226,7 @@ public class ScheduleChangeRequestService {
                 rs.getObject(3, LocalDateTime.class), rs.getString(4) }, schedule);
         if (attendance.size() > 1)
             throw conflict("Multiple active clock entries found");
+        // Nếu nhân viên đã check-in sớm (chưa xác nhận) cho ca cũ, vô hiệu hóa bản ghi đó và lưu JSON trước/sau vào audit log
         if (attendance.size() == 1) {
             Object[] clock = attendance.get(0);
             if (!"CHUA_XAC_NHAN".equals(clock[3]) || clock[1] == null || clock[2] != null
@@ -216,6 +257,7 @@ public class ScheduleChangeRequestService {
                 "SELECT break_start,break_end FROM dbo.schedule_change_request_breaks WHERE request_id=? ORDER BY break_start",
                 (rs, i) -> new TimedBreak(rs.getObject(1, LocalDateTime.class), rs.getObject(2, LocalDateTime.class)),
                 requestId);
+        // Tính tổng thời lượng làm việc thuần (đã trừ giờ nghỉ) của ca đề xuất để kiểm tra hợp lệ
         long mins = Duration.between((LocalDateTime) r[6], (LocalDateTime) r[7]).toMinutes()
                 - windows.stream().mapToLong(w -> Duration.between(w.start(), w.end()).toMinutes()).sum();
         if (mins < 0 || mins > Integer.MAX_VALUE)
@@ -231,12 +273,20 @@ public class ScheduleChangeRequestService {
         audit(actor.accountId(), requestId, "SCHEDULE_CHANGE_APPROVE", "Approved");
     }
 
+    /**
+     * Chức năng: Chuyển trạng thái đơn đang chờ duyệt sang hết hiệu lực (HET_HIEU_LUC).
+     * Đầu vào & Kết quả: Cập nhật bảng dbo.employee_requests theo request_id.
+     */
     private void expire(long id) {
         db.update(
                 "UPDATE dbo.employee_requests SET status='HET_HIEU_LUC',processed_at=SYSUTCDATETIME() WHERE request_id=? AND status='CHO_DUYET'",
                 id);
     }
 
+    /**
+     * Chức năng: Cập nhật kết quả xử lý cuối cùng của đơn (DA_DUYET hoặc TU_CHOI) cùng người duyệt và lý do.
+     * Đầu vào & Kết quả: Chỉ cập nhật khi đơn vẫn đang ở trạng thái CHO_DUYET.
+     */
     private void finish(long id, long actor, String status, String reason) {
         db.update(
                 """
@@ -246,6 +296,10 @@ public class ScheduleChangeRequestService {
                 status, actor, reason, id);
     }
 
+    /**
+     * Chức năng: Ghi nhật ký thao tác (audit log) đối với đơn đổi lịch vào bảng dbo.audit_logs.
+     * Đầu vào & Kết quả: Lưu actor_account_id, action, target_record_key và lý do thao tác.
+     */
     private void audit(long actor, long id, String action, String reason) {
         db.update("""
                 INSERT dbo.audit_logs(actor_account_id,action,target_table,target_record_key,reason)

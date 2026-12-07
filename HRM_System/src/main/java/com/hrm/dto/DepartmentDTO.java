@@ -1,15 +1,28 @@
 package com.hrm.dto;
 
+/**
+ * DTO truyền tải thông tin phòng ban giữa các tầng ứng dụng và giao diện client.
+ * Bao gồm thông tin cơ bản của phòng ban cùng thông tin trưởng phòng hiện tại (nếu có).
+ */
 public class DepartmentDTO {
     
+    // ID định danh phòng ban
     private Long departmentId;
+    // Mã phòng ban duy nhất (VD: IT, HR, ACC...)
     private String departmentCode;
+    // Tên đầy đủ của phòng ban
     private String departmentName;
+    // Mô tả chức năng, nhiệm vụ của phòng ban
     private String description;
+    // Trạng thái hoạt động của phòng ban (true: đang hoạt động, false: ngừng hoạt động)
     private Boolean isActive;
+    // ID nhân viên đang giữ chức vụ trưởng phòng
     private Long headEmployeeId;
+    // Mã nhân viên của trưởng phòng hiện tại
     private String headEmployeeCode;
+    // Họ tên đầy đủ của trưởng phòng hiện tại
     private String headFullName;
+    // Ngày bắt đầu có hiệu lực bổ nhiệm trưởng phòng
     private java.time.LocalDate headEffectiveFrom;
 
     public Long getHeadEmployeeId() { return headEmployeeId; }

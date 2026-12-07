@@ -29,6 +29,10 @@ import com.hrm.repository.EmployeeRepository;
 import com.hrm.repository.PositionRepository;
 import com.hrm.util.PagingUtils;
 
+/**
+ * Service quản lý phân công phòng ban/chức vụ và nghiệp vụ điều chuyển nhân viên.
+ * @Service đánh dấu bean tầng nghiệp vụ xử lý điều chuyển và truy vấn lịch sử công tác.
+ */
 @Service
 public class EmployeeAssignmentService {
     @org.springframework.beans.factory.annotation.Autowired private PersonnelScopeService personnelScope;
@@ -41,6 +45,9 @@ public class EmployeeAssignmentService {
         private final AssignmentGuardService guard;
         private final Clock businessClock;
 
+        /**
+         * Chức năng: Khởi tạo service với các repository phân công/nhân viên/phòng ban/chức vụ, guard khóa timeline và đồng hồ nghiệp vụ.
+         */
         public EmployeeAssignmentService(
                         EmployeeAssignmentRepository assignmentRepository,
                         EmployeeRepository employeeRepository,
@@ -57,6 +64,11 @@ public class EmployeeAssignmentService {
                 this.businessClock = businessClock;
         }
 
+        /**
+         * Chức năng: Lấy toàn bộ danh sách phân công công tác (lọc theo phạm vi nhân viên/phòng ban nếu là HR).
+         * Đầu vào / Annotation: Không có tham số; @Transactional(readOnly = true) tối ưu giao dịch chỉ đọc.
+         * Xử lý & Kết quả: Gọi assignmentRepository.findAllWithDetails(), lọc theo personnelScope và trả về List<EmployeeAssignmentDTO>.
+         */
         // 1. Lay toan bo danh sach phan cong
         @Transactional(readOnly = true)
         public List<EmployeeAssignmentDTO> getAllAssignments() {
@@ -68,6 +80,11 @@ public class EmployeeAssignmentService {
                                 .toList();
         }
 
+        /**
+         * Chức năng: Lấy lịch sử phân công công tác của một nhân viên cụ thể.
+         * Đầu vào / Annotation: employeeId (ID nhân viên); @Transactional(readOnly = true) chỉ đọc.
+         * Xử lý & Kết quả: Kiểm tra nhân viên tồn tại, truy vấn findHistoryByEmployeeId, lọc phạm vi HR nếu cần và trả về List<EmployeeAssignmentDTO>.
+         */
         // 2. Lay lich su phan cong cua nhan vien
         @Transactional(readOnly = true)
         public List<EmployeeAssignmentDTO> getEmployeeHistory(Long employeeId) {
@@ -85,6 +102,11 @@ public class EmployeeAssignmentService {
                                 .toList();
         }
 
+        /**
+         * Chức năng: Chuyển đổi entity EmployeeAssignment sang DTO EmployeeAssignmentDTO phục vụ trả API.
+         * Đầu vào: ea (entity EmployeeAssignment).
+         * Xử lý & Kết quả: Đóng gói thông tin nhân viên, phòng ban, chức vụ và khoảng thời gian hiệu lực vào DTO.
+         */
         // 3. Chuyen EmployeeAssignment thanh DTO
         private EmployeeAssignmentDTO convertToDTO(EmployeeAssignment ea) {
 
@@ -101,6 +123,11 @@ public class EmployeeAssignmentService {
                                 ea.getEffectiveTo());
         }
 
+        /**
+         * Chức năng: Thực hiện điều chuyển nhân viên sang phòng ban và/hoặc chức vụ mới từ ngày hiệu lực.
+         * Đầu vào / Annotation: employeeId (ID nhân viên), request (phòng ban mới, chức vụ mới, ngày điều chuyển); @Transactional đảm bảo đóng phân công cũ và mở phân công mới nguyên tử.
+         * Xử lý & Kết quả: Khóa timeline, kiểm tra trạng thái DANG_LAM, phạm vi HR, phòng ban/chức vụ hoạt động và quy tắc trưởng phòng; đóng bản ghi cũ tại transferDate, tạo bản ghi mới và trả về DTO.
+         */
         // 4. Dieu chuyen nhan vien
         @Transactional
         public EmployeeAssignmentDTO transferEmployee(
@@ -125,6 +152,7 @@ public class EmployeeAssignmentService {
                                         "Nhân viên không còn đang làm việc");
                 }
 
+                // Kiểm tra quyền HR có được thao tác trên phòng ban đích hay không
                 if(personnelScope!=null)personnelScope.department(request.departmentId());
                 // Kiem tra phong ban moi
                 Department newDepartment = departmentRepository
@@ -179,6 +207,7 @@ public class EmployeeAssignmentService {
                 }
 
                 EmployeeAssignment oldAssignment = currentList.get(0);
+                // Chặn điều chuyển nếu nhân viên đã có lịch thay đổi phân công trong tương lai
                 if(oldAssignment.getEffectiveTo()!=null || assignmentRepository.findHistoryByEmployeeId(employeeId).stream()
                         .anyMatch(a->a.getEffectiveFrom().isAfter(asOf))) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,"Đã có thay đổi phân công được lên lịch; cần đối soát trước khi tạo thay đổi mới");
@@ -241,6 +270,11 @@ public class EmployeeAssignmentService {
                 return convertToDTO(savedAssignment);
         }
 
+        /**
+         * Chức năng: Lấy danh sách phân công công tác có phân trang (hỗ trợ giới hạn phạm vi đối với HR).
+         * Đầu vào / Annotation: page (chỉ số trang), size (kích thước trang); @Transactional(readOnly = true) chỉ đọc.
+         * Xử lý & Kết quả: Truy vấn findScoped (nếu là HR) hoặc findAllPagedWithDetails sắp xếp giảm dần theo effectiveFrom, assignmentId và trả về Page<EmployeeAssignmentDTO>.
+         */
         // 5. Phan trang danh sach phan cong
         @Transactional(readOnly = true)
         public Page<EmployeeAssignmentDTO> getAssignmentsPage(
@@ -258,6 +292,11 @@ public class EmployeeAssignmentService {
                                 .map(this::convertToDTO);
         }
 
+        /**
+         * Chức năng: Lấy lịch sử phân công của một nhân viên có phân trang.
+         * Đầu vào / Annotation: employeeId (ID nhân viên), page, size; @Transactional(readOnly = true) chỉ đọc.
+         * Xử lý & Kết quả: Kiểm tra nhân viên tồn tại, truy vấn findHistoryScoped (nếu là HR) hoặc findHistoryPagedByEmployeeId và trả về Page<EmployeeAssignmentDTO>.
+         */
         // 6. Phan trang lich su phan cong
         @Transactional(readOnly = true)
         public Page<EmployeeAssignmentDTO> getHistoryPage(

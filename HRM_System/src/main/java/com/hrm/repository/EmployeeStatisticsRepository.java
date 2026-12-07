@@ -11,9 +11,18 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 
+/**
+ * Repository chuyên phục vụ các truy vấn thống kê nhân sự ({@link EmployeeStatisticsRow}) bằng Native SQL.
+ * Kế thừa {@link JpaRepository} trên thực thể {@link Employee} để tổng hợp số lượng nhân viên theo phòng ban, chức vụ, trạng thái và trình độ.
+ */
 public interface EmployeeStatisticsRepository
         extends JpaRepository<Employee, Long> {
 
+    /**
+     * Chức năng: Thống kê số lượng nhân viên theo từng phòng ban tại một mốc ngày xác định.
+     * Đầu vào: {@code asOfDate} (ngày xét phân công hiệu lực qua {@code @Param}); dùng {@code @Query} với {@code nativeQuery = true}.
+     * Xử lý & Kết quả: Dùng CTE {@code effective_assignments} và {@code ROW_NUMBER()} chọn phân công mới nhất của mỗi nhân viên, nhóm chưa phân công gán nhãn mặc định, trả về danh sách {@link EmployeeStatisticsRow}.
+     */
     // Thong ke nhan vien theo phong ban tai ngay duoc chon
     @Query(value = """
             WITH effective_assignments AS (
@@ -49,12 +58,22 @@ public interface EmployeeStatisticsRepository
     List<EmployeeStatisticsRow> countByDepartment(
             @Param("asOfDate") LocalDate asOfDate);
 
+    /**
+     * Chức năng: Thống kê số lượng nhân viên theo phòng ban tại ngày hiện tại theo múi giờ Việt Nam.
+     * Đầu vào: Không có.
+     * Xử lý & Kết quả: Phương thức {@code default} lấy ngày hiện tại theo {@code Asia/Ho_Chi_Minh} rồi gọi {@link #countByDepartment(LocalDate)}.
+     */
     // Tuong thich voi Service cu cua Nhi
     default List<EmployeeStatisticsRow> countByDepartment() {
         return countByDepartment(
                 LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")));
     }
 
+    /**
+     * Chức năng: Thống kê số lượng nhân viên theo từng chức vụ tại một mốc ngày xác định.
+     * Đầu vào: {@code asOfDate} (ngày xét hiệu lực qua {@code @Param}); dùng {@code @Query} với {@code nativeQuery = true}.
+     * Xử lý & Kết quả: Dùng CTE và {@code ROW_NUMBER()} lấy phân công hiệu lực mới nhất của từng nhân viên, tổng hợp theo chức vụ và trả về danh sách {@link EmployeeStatisticsRow}.
+     */
     // Thong ke nhan vien theo chuc vu tai ngay duoc chon
     @Query(value = """
             WITH effective_assignments AS (
@@ -90,12 +109,22 @@ public interface EmployeeStatisticsRepository
     List<EmployeeStatisticsRow> countByPosition(
             @Param("asOfDate") LocalDate asOfDate);
 
+    /**
+     * Chức năng: Thống kê số lượng nhân viên theo chức vụ tại ngày hiện tại theo múi giờ Việt Nam.
+     * Đầu vào: Không có.
+     * Xử lý & Kết quả: Phương thức {@code default} lấy ngày hiện tại theo {@code Asia/Ho_Chi_Minh} rồi gọi {@link #countByPosition(LocalDate)}.
+     */
     // Tuong thich voi Service cu cua Nhi
     default List<EmployeeStatisticsRow> countByPosition() {
         return countByPosition(
                 LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")));
     }
 
+    /**
+     * Chức năng: Thống kê tổng số nhân viên phân nhóm theo trạng thái làm việc (đang làm, thử việc, đã nghỉ...).
+     * Đầu vào: Không có; dùng {@code @Query} với {@code nativeQuery = true}.
+     * Xử lý & Kết quả: Nhóm bảng {@code employees} theo cột {@code employment_status}, trả về danh sách {@link EmployeeStatisticsRow}.
+     */
     // Thong ke theo trang thai lam viec
     @Query(value = """
             SELECT CAST(NULL AS BIGINT) AS groupId,
@@ -108,6 +137,11 @@ public interface EmployeeStatisticsRepository
             """, nativeQuery = true)
     List<EmployeeStatisticsRow> countByEmploymentStatus();
 
+    /**
+     * Chức năng: Thống kê số lượng nhân viên theo bậc trình độ chuyên môn chính.
+     * Đầu vào: Không có; dùng {@code @Query} với {@code nativeQuery = true}.
+     * Xử lý & Kết quả: Kết nối bảng nhân viên với bằng cấp chính ({@code is_primary = 1}) và bậc trình độ, trả về danh sách {@link EmployeeStatisticsRow}.
+     */
     // Thong ke theo trinh do chuyen mon
     @Query(value = """
             SELECT ql.qualification_level_id AS groupId,

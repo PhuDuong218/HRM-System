@@ -15,14 +15,24 @@ import org.springframework.web.server.ResponseStatusException;
  * Raw attendance records for authorized management users; no validity
  * inference.
  */
+/**
+ * Service (@Service) truy vấn phân trang dữ liệu chấm công thô dành cho quản lý có quyền MANAGE.
+ * Chỉ phục vụ đọc dữ liệu và không tự suy luận tính hợp lệ của bản ghi công.
+ */
 @Service
 public class AttendanceManagementReadOnlyQueryService {
+    /**
+     * Record/DTO đại diện một dòng bản ghi chấm công trả về trong kết quả tìm kiếm quản lý.
+     */
     public record Item(long attendanceId, long employeeId, Long scheduleId, LocalDate workDate,
             LocalDateTime actualStart, LocalDateTime actualEnd, int actualBreakMinutes,
             String attendanceResult, String verificationStatus,
             Long confirmedBy, LocalDateTime confirmedAt) {
     }
 
+    /**
+     * Record/DTO đóng gói một trang kết quả tìm kiếm kèm thông tin phân trang và nhãn dataMeaning.
+     */
     public record Page(List<Item> items, int page, int size, long totalElements, long totalPages,
             String dataMeaning) {
     }
@@ -30,19 +40,31 @@ public class AttendanceManagementReadOnlyQueryService {
     private final JdbcTemplate db;
     private final AttendancePermissionService permissions;
 
+    /**
+     * Chức năng: Hàm khởi tạo tiêm JdbcTemplate thao tác DB và AttendancePermissionService kiểm tra phân quyền.
+     */
     public AttendanceManagementReadOnlyQueryService(JdbcTemplate db,
             AttendancePermissionService permissions) {
         this.db = db;
         this.permissions = permissions;
     }
 
+    /**
+     * Chức năng: Chuyển đổi Timestamp từ JDBC sang LocalDateTime, trả về null nếu cột DB rỗng.
+     */
     private static LocalDateTime dt(Timestamp v) {
         return v == null ? null : v.toLocalDateTime();
     }
 
+    /**
+     * Chức năng: Tìm kiếm và phân trang danh sách bản ghi chấm công thô trong khoảng ngày (tối đa 366 ngày).
+     * Đầu vào / Annotation: @Transactional(..., readOnly = true) chạy giao dịch chỉ đọc; nhận actorId, khoảng from-to, employeeId (tùy chọn), verificationStatus (CHUA_XAC_NHAN/DA_XAC_NHAN, tùy chọn), page và size (1..100).
+     * Xử lý & Kết quả: Kiểm tra quyền MANAGE; ADMIN xem toàn bộ, HR chỉ xem nhân viên thuộc phòng ban được phân quyền (hr_department_scopes) còn hiệu lực tại ngày công và không xem của chính mình; đếm tổng và truy vấn phân trang trả về Page.
+     */
     @Transactional(value = "scheduleTransactionManager", readOnly = true)
     public Page search(long actorId, LocalDate from, LocalDate to, Long employeeId,
             String verificationStatus, int page, int size) {
+        // Kiểm tra tính hợp lệ của khoảng ngày (tối đa 366 ngày), phân trang và trạng thái xác nhận hợp lệ.
         if (from == null || to == null || from.isAfter(to) || to.isAfter(from.plusDays(366))
                 || (employeeId != null && employeeId <= 0) || page < 0 || size < 1 || size > 100
                 || (long) page * size > Integer.MAX_VALUE
@@ -98,6 +120,7 @@ public class AttendanceManagementReadOnlyQueryService {
         }
         String filtered = filter.toString();
         Object[] args = params.toArray();
+        // Thực thi truy vấn đếm tổng số bản ghi và lấy dữ liệu trang hiện tại bằng OFFSET/FETCH.
         Long count = db.queryForObject("SELECT COUNT_BIG(*) " + filtered, Long.class, args);
         long total = count == null ? 0 : count;
         Object[] pagedArgs = java.util.Arrays.copyOf(args, args.length + 2);

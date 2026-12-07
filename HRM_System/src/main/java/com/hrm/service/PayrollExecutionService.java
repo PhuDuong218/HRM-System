@@ -34,11 +34,19 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
+/**
+ * Service trung tâm thực thi tính lương, đồng bộ dữ liệu chấm công/hợp đồng/phụ cấp,
+ * nâng cấp chính sách lương và tổng hợp báo cáo chi phí nhân sự trong hệ thống HRM.
+ * Annotation @Service đánh dấu bean nghiệp vụ tầng Service để Spring quản lý và tiêm phụ thuộc.
+ */
 @Service
 public class PayrollExecutionService {
 
         private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
 
+    /**
+     * Lớp nội bộ dùng để cộng dồn số lượng nhân viên và tổng tiền phụ cấp theo từng phòng ban.
+     */
     private static class DepartmentAccumulator {
         final Long departmentId;
         final String departmentCode;
@@ -48,6 +56,12 @@ public class PayrollExecutionService {
         BigDecimal totalAmount = BigDecimal.ZERO;
         final Map<String, BigDecimal> byType = new LinkedHashMap<>();
 
+        /**
+         * Khởi tạo bộ cộng dồn phụ cấp cho một phòng ban cụ thể.
+         * @param departmentId ID phòng ban
+         * @param departmentCode mã phòng ban
+         * @param departmentName tên phòng ban
+         */
         DepartmentAccumulator(Long departmentId, String departmentCode, String departmentName) {
             this.departmentId = departmentId;
             this.departmentCode = departmentCode;
@@ -55,6 +69,9 @@ public class PayrollExecutionService {
         }
     }
 
+    /**
+     * Record nội bộ lưu tổng số tiền và diễn giải gộp từ các quyết định thưởng/kỷ luật đã duyệt.
+     */
     private record DecisionSummary(BigDecimal totalAmount, String explanation) {}
 
     private final PayrollBatchRepository batchRepository;
@@ -71,6 +88,10 @@ public class PayrollExecutionService {
     // Giữ field này để tương thích với ReflectionTestUtils.setField(service, "readiness", guard) trong PayrollReadinessWiringTest
     private PayrollReadinessGuard readiness;
 
+    /**
+     * Constructor chính tiêm đầy đủ Repository, Provider, Engine tính lương và JdbcTemplate.
+     * Annotation @Autowired chỉ định Spring ưu tiên dùng constructor này khi khởi tạo bean.
+     */
     @Autowired
     public PayrollExecutionService(PayrollBatchRepository batchRepository,
                                    PayrollPeriodRepository periodRepository,
@@ -95,6 +116,9 @@ public class PayrollExecutionService {
         this.jdbc = jdbc;
     }
 
+    /**
+     * Constructor rút gọn phục vụ unit test không khởi tạo guard và JdbcTemplate.
+     */
     // Constructor 8 tham số giữ tương thích với PayrollReadinessWiringTest và PayrollSyntheticGuardTest
     public PayrollExecutionService(PayrollBatchRepository batchRepository,
                                    PayrollPeriodRepository periodRepository,
@@ -108,11 +132,21 @@ public class PayrollExecutionService {
                 snapshotRepository, salaryProvider, attendanceProvider, calculationEngine, null, null);
     }
 
+    /**
+     * Chức năng: Tính lương tự động cho toàn bộ nhân viên trong đợt lương ở chế độ chuẩn.
+     * Đầu vào: batchId là ID đợt bảng lương; @Transactional đảm bảo toàn vẹn giao dịch DB.
+     * Xử lý & Kết quả: Ủy quyền sang calculateBatch(batchId, false) và trả về thông báo kết quả.
+     */
     @Transactional
     public String calculateBatch(Long batchId) {
         return calculateBatch(batchId, false);
     }
 
+    /**
+     * Chức năng: Tính lương tự động cho cả đợt bảng lương, có tùy chọn bỏ qua kiểm tra đơn chờ duyệt khi demo.
+     * Đầu vào: batchId (ID đợt lương), forceDemo (true nếu chạy demo); @Transactional rollback nếu có lỗi.
+     * Xử lý & Kết quả: Kiểm tra trạng thái NHAP, nạp hồ sơ lương/công/quyết định thưởng phạt, gọi PayrollCalculationEngine, lưu dòng lương/snapshot và trả về chuỗi tóm tắt.
+     */
     @Transactional
     public String calculateBatch(Long batchId, boolean forceDemo) {
         // 1. Khi chạy unit test không có JdbcTemplate (PayrollSyntheticGuardTest), chặn nguồn dữ liệu giả lập (Mock)
@@ -126,6 +160,7 @@ public class PayrollExecutionService {
                 .or(() -> batchRepository.findById(batchId))
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy đợt bảng lương với ID: " + batchId));
 
+        // Chặn tính lại nếu bảng lương đã chốt hoặc đã công bố để bảo toàn dữ liệu lịch sử
         if (batch.getStatus() != BatchStatus.NHAP) {
             throw new BusinessException(HttpStatus.CONFLICT, "Bảng lương đã chốt hoặc công bố, không được phép tính lại trực tiếp!");
         }
@@ -156,6 +191,7 @@ public class PayrollExecutionService {
                 : salaryProvider.getAllActiveSalaryProfiles(period.getPeriodStart(), period.getPeriodEnd());
 
         int count = 0;
+        // Duyệt từng nhân viên đang làm việc để tổng hợp công thực tế, quyết định thưởng/phạt và tính chi tiết các khoản lương
         for (EmployeeSalaryProfileDTO profile : employeeProfiles) {
             AttendanceSummaryDTO baseAttendance = (jdbc != null)
                     ? new AttendanceSummaryDTO(profile.getEmployeeId(),
@@ -218,6 +254,11 @@ public class PayrollExecutionService {
      */
     private volatile boolean legacyBatchesUpgraded = false;
 
+    /**
+     * Chức năng: Tự động đồng bộ danh mục khoản lương, phụ cấp thâm niên và nâng cấp các đợt lương cũ khi ứng dụng khởi động.
+     * Đầu vào: Không có; @PostConstruct kích hoạt một lần ngay sau khi Spring khởi tạo xong bean.
+     * Xử lý & Kết quả: Gọi ensureSalaryComponentCatalog, ensureSeniorityAllowancesSynced và upgradeAllLegacyBatchesIfNeeded.
+     */
     @jakarta.annotation.PostConstruct
     public void initSeniorityAndLegacyBatchesOnStartup() {
         try {
@@ -228,6 +269,11 @@ public class PayrollExecutionService {
         }
     }
 
+    /**
+     * Chức năng: Quét và nâng cấp toàn bộ các đợt bảng lương chưa áp dụng phiên bản chính sách 2026.3-SENIORITY.
+     * Đầu vào: Không có; @Transactional quản lý giao dịch khi cập nhật dữ liệu hàng loạt.
+     * Xử lý & Kết quả: Truy vấn các batch_id còn thiếu/cũ policy_version qua JdbcTemplate và gọi upgradeLegacyBatchIfNeeded cho từng đợt.
+     */
     @Transactional
     public void upgradeAllLegacyBatchesIfNeeded() {
         if (legacyBatchesUpgraded || jdbc == null || batchRepository == null) {
@@ -251,12 +297,18 @@ public class PayrollExecutionService {
         }
     }
 
+    /**
+     * Chức năng: Tính lại và nâng cấp một đợt bảng lương cũ sang chính sách 2026.3-SENIORITY.
+     * Đầu vào: batchId là ID đợt bảng lương cần nâng cấp; @Transactional đảm bảo tính nhất quán dữ liệu.
+     * Xử lý & Kết quả: Tạm tắt trigger nếu đợt đã chốt, nạp hồ sơ lương/công qua Repository & JdbcTemplate, gọi calculationEngine rồi ghi lại an toàn.
+     */
     @Transactional
     public void upgradeLegacyBatchIfNeeded(Long batchId) {
         if (jdbc == null || batchId == null || batchRepository == null || periodRepository == null) {
             return;
         }
         try {
+            // Đếm số bản ghi chi tiết chưa có snapshot hoặc khác phiên bản chính sách mới nhất
             Integer legacyCount = jdbc.queryForObject("""
                 SELECT COUNT(*)
                 FROM dbo.payroll_details pd
@@ -346,6 +398,7 @@ public class PayrollExecutionService {
                             buildSnapshotJson(profile, effectiveAttendance, workDetail)
                     );
                 }
+            // Luôn bật lại trigger DB sau khi nâng cấp xong để khôi phục cơ chế khóa bảng lương
             } finally {
                 if (disableTriggers) {
                     try {
@@ -360,7 +413,10 @@ public class PayrollExecutionService {
     }
 
     /**
+     * Chức năng: Cập nhật danh sách dòng lương và snapshot đầu vào cho một phiếu lương mà không dùng lệnh DELETE.
      * Ghi nhận danh sách dòng lương và snapshot mà KHÔNG gọi lệnh DELETE (tránh vi phạm trigger tr_payroll_lines_no_delete / tr_payroll_snapshots_no_delete).
+     * Đầu vào: payrollDetailId (ID chi tiết lương), newLines (danh sách dòng mới), snapshotJson (JSON đầu vào).
+     * Xử lý & Kết quả: Ghi đè các dòng cũ, thêm dòng mới, gán 0 cho dòng dư qua lineRepository và lưu snapshot qua snapshotRepository.
      */
     private void persistDetailLinesAndSnapshotSafely(Long payrollDetailId, List<PayrollLine> newLines, String snapshotJson) {
         List<PayrollLine> existingLines = lineRepository.findByPayrollDetailIdOrderByLineNoAsc(payrollDetailId);
@@ -414,6 +470,11 @@ public class PayrollExecutionService {
         snapshotRepository.save(snapshot);
     }
 
+    /**
+     * Chức năng: Nạp hồ sơ lương dự phòng cho một nhân viên khi không nằm trong danh sách hợp đồng đang hiệu lực chuẩn.
+     * Đầu vào: employeeId (ID nhân viên), periodStart và periodEnd (khoảng thời gian kỳ lương).
+     * Xử lý & Kết quả: Truy vấn lương cơ bản gần nhất, phụ cấp nhân viên và phụ cấp dự án qua JdbcTemplate; trả về EmployeeSalaryProfileDTO hoặc null.
+     */
     private EmployeeSalaryProfileDTO loadFallbackSalaryProfile(Long employeeId, LocalDate periodStart, LocalDate periodEnd) {
         if (jdbc == null || employeeId == null) {
             return null;
@@ -469,6 +530,11 @@ public class PayrollExecutionService {
         return p;
     }
 
+    /**
+     * Chức năng: Đảm bảo các mã thành phần lương và loại phụ cấp cốt lõi (dự án, thưởng, khấu trừ, thâm niên) tồn tại trong DB.
+     * Đầu vào: Không có.
+     * Xử lý & Kết quả: Kiểm tra và chèn bổ sung bản ghi còn thiếu vào bảng salary_components và allowance_types qua JdbcTemplate.
+     */
     public void ensureSalaryComponentCatalog() {
         if (jdbc == null) {
             return;
@@ -492,6 +558,11 @@ public class PayrollExecutionService {
         }
     }
 
+    /**
+     * Chức năng: Tự động tính và đồng bộ mức phụ cấp thâm niên (PC_THAM_NIEN) cho toàn bộ nhân viên dựa trên ngày vào làm.
+     * Đầu vào: referenceDate là ngày mốc tính thâm niên (mặc định ngày hiện tại nếu null).
+     * Xử lý & Kết quả: Tính số năm công tác bằng SeniorityReportService rồi thêm mới hoặc cập nhật bảng employee_allowances qua JdbcTemplate.
+     */
     public void ensureSeniorityAllowancesSynced(LocalDate referenceDate) {
         if (jdbc == null) {
             return;
@@ -518,6 +589,7 @@ public class PayrollExecutionService {
                 if (hSql == null) continue;
                 LocalDate hire = hSql.toLocalDate();
                 LocalDate term = tSql != null ? tSql.toLocalDate() : null;
+                // Nếu nhân viên đã nghỉ việc trước ngày mốc thì chốt thâm niên tại ngày nghỉ việc
                 LocalDate effectiveRef = (term != null && term.isBefore(ref)) ? term : ref;
                 if (!hire.isBefore(effectiveRef)) continue;
                 java.time.Period tenure = java.time.Period.between(hire, effectiveRef);
@@ -557,8 +629,14 @@ public class PayrollExecutionService {
         }
     }
 
+    /**
+     * Chức năng: Nạp danh sách hồ sơ lương đầy đủ (lương cơ bản, phụ cấp định kỳ, phụ cấp dự án) của nhân viên đang làm việc trong kỳ.
+     * Đầu vào: periodStart (ngày bắt đầu kỳ lương), periodEnd (ngày kết thúc kỳ lương).
+     * Xử lý & Kết quả: Truy vấn hợp đồng hiệu lực mới nhất và các phụ cấp qua JdbcTemplate, trả về danh sách EmployeeSalaryProfileDTO.
+     */
     private List<EmployeeSalaryProfileDTO> loadDatabaseSalaryProfiles(LocalDate periodStart, LocalDate periodEnd) {
         ensureSeniorityAllowancesSynced(periodEnd);
+        // CROSS APPLY lấy điều khoản lương hiệu lực mới nhất của hợp đồng hợp lệ trong kỳ lương
         String sql = """
             SELECT e.employee_id, e.employee_code, e.full_name,
                    st.base_salary
@@ -599,6 +677,7 @@ public class PayrollExecutionService {
             profileByEmp.put(p.getEmployeeId(), p);
         }
 
+        // Nạp tất cả phụ cấp đang có hiệu lực trong kỳ và quy đổi nếu cấu hình theo % lương cơ bản
         String allowanceSql = """
             SELECT ea.employee_id, atp.type_code, atp.type_name, ea.calculation_basis, ea.amount_type, ea.amount
             FROM dbo.employee_allowances ea
@@ -634,6 +713,11 @@ public class PayrollExecutionService {
         return profiles;
     }
 
+    /**
+     * Chức năng: Bổ sung danh sách phụ cấp dự án đang hiệu lực vào hồ sơ lương của từng nhân viên.
+     * Đầu vào: profileByEmp (map nhân viên theo ID), periodStart và periodEnd (khoảng thời gian kỳ lương).
+     * Xử lý & Kết quả: Kiểm tra bảng project_members/projects tồn tại rồi truy vấn phụ cấp dự án qua JdbcTemplate và gắn vào DTO.
+     */
     private void loadProjectAllowancesIntoProfiles(
             Map<Long, EmployeeSalaryProfileDTO> profileByEmp,
             LocalDate periodStart,
@@ -687,6 +771,11 @@ public class PayrollExecutionService {
     // =========================================================================
     // 1. CHI TIẾT MINH CHỨNG NGÀY CÔNG (CHECK-IN, CHECK-OUT, SỐ GIỜ LÀM, LÝ DO)
     // =========================================================================
+    /**
+     * Chức năng: Lấy chi tiết minh chứng ngày công, đi trễ, về sớm, nghỉ phép và tăng ca của một nhân viên trong đợt lương.
+     * Đầu vào: batchId (ID đợt lương), employeeId (ID nhân viên).
+     * Xử lý & Kết quả: Tra cứu batchRepository và periodRepository để lấy mốc thời gian kỳ, sau đó gọi buildEmployeeWorkDetail trả về EmployeePayrollWorkDetailDTO.
+     */
     public EmployeePayrollWorkDetailDTO getEmployeeWorkDetails(Long batchId, Long employeeId) {
         PayrollBatch batch = batchRepository.findById(batchId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy đợt lương #" + batchId));
@@ -702,9 +791,15 @@ public class PayrollExecutionService {
         return buildEmployeeWorkDetail(batchId, employeeId, period.getPeriodStart(), period.getPeriodEnd(), summary);
     }
 
+    /**
+     * Chức năng: Tổng hợp dữ liệu chấm công chi tiết từng ngày, đơn nghỉ phép có lương và giờ tăng ca đã duyệt của nhân viên.
+     * Đầu vào: batchId, employeeId, periodStart, periodEnd và summary (dữ liệu dự phòng khi chạy không có DB).
+     * Xử lý & Kết quả: Truy vấn work_schedules, attendance_records, đơn nghỉ phép, OT qua JdbcTemplate; tính phút trễ/sớm/cắt cơm trưa và trả về EmployeePayrollWorkDetailDTO.
+     */
     private EmployeePayrollWorkDetailDTO buildEmployeeWorkDetail(
             Long batchId, Long employeeId, LocalDate periodStart, LocalDate periodEnd, AttendanceSummaryDTO summary) {
 
+        // Nếu chạy trong môi trường unit test không có JdbcTemplate thì dùng dữ liệu tóm tắt truyền vào
         if (jdbc == null) {
             BigDecimal std = summary.getStandardWorkDays() != null
                     ? summary.getStandardWorkDays()
@@ -764,6 +859,7 @@ public class PayrollExecutionService {
             ));
         }, employeeId, periodEnd.plusDays(1).atStartOfDay(), periodStart.atStartOfDay());
 
+        // Chỉ tính giờ tăng ca từ các đơn đã được duyệt và đã xác nhận giờ làm thực tế
         BigDecimal approvedOtHours = jdbc.queryForObject("""
             SELECT COALESCE(SUM(
                 CAST(DATEDIFF(minute,
@@ -791,6 +887,7 @@ public class PayrollExecutionService {
         final BigDecimal[] paidLeaveDaysHolder = {BigDecimal.ZERO};
         final BigDecimal[] unexcusedDaysHolder = {BigDecimal.ZERO};
 
+        // Ghép lịch làm việc theo ca với bản ghi chấm công hợp lệ để đối chiếu giờ vào/ra thực tế từng ngày
         String sql = """
             SELECT ws.schedule_id, ws.work_date, ws.planned_start, ws.planned_end, ws.planned_break_minutes,
                    ws.note AS schedule_note,
@@ -847,6 +944,7 @@ public class PayrollExecutionService {
             String displayResult;
             StringBuilder note = new StringBuilder();
 
+            // Trường hợp có dữ liệu đi làm: tính giờ thực làm, số phút đi trễ/về sớm và điều kiện cắt cơm trưa
             if ("DI_LAM".equals(rawResult) && actualStart != null) {
                 displayResult = "DI_LAM";
                 actualWorkDaysHolder[0] = actualWorkDaysHolder[0].add(BigDecimal.ONE);
@@ -900,6 +998,7 @@ public class PayrollExecutionService {
                 } else if (scheduleNote != null && !scheduleNote.isBlank()) {
                     note.append(" | Ghi chú ca: ").append(scheduleNote);
                 }
+            // Trường hợp có đơn nghỉ phép hưởng lương đã duyệt hoặc trạng thái NGHI_PHEP
             } else if (matchedLeave.isPresent() || "NGHI_PHEP".equals(rawResult)) {
                 displayResult = "NGHI_PHEP_CO_LUONG";
                 workedHours = plannedHours;
@@ -914,6 +1013,7 @@ public class PayrollExecutionService {
                 } else {
                     note.append("Nghỉ phép có hưởng lương đã được phê duyệt");
                 }
+            // Trường hợp vắng mặt không phép: ghi nhận 1 ngày nghỉ không lương để khấu trừ
             } else if ("VANG".equals(rawResult) || "VANG_KHONG_PHEP".equals(rawResult)) {
                 displayResult = "VANG_KHONG_PHEP";
                 unexcusedDaysHolder[0] = unexcusedDaysHolder[0].add(BigDecimal.ONE);
@@ -970,6 +1070,11 @@ public class PayrollExecutionService {
         );
     }
 
+    /**
+     * Chức năng: Làm sạch tiền tố dữ liệu mẫu (SEED_...) hoặc chuỗi mặc định trước khi hiển thị lên giao diện minh chứng.
+     * Đầu vào: raw là chuỗi ghi chú gốc từ DB.
+     * Xử lý & Kết quả: Loại bỏ prefix kỹ thuật bằng regex và trả về chuỗi sạch hoặc null nếu không có nội dung thực tế.
+     */
     private String cleanSeedPrefix(String raw) {
         if (raw == null) return null;
         String cleaned = raw.replaceAll("^SEED_[A-Za-z0-9_]+\\s*[:-]?\\s*", "").trim();
@@ -984,6 +1089,11 @@ public class PayrollExecutionService {
     // =========================================================================
     // 2. XEM DANH SÁCH PHỤ CẤP CỦA THÁNG & CỦA PHÒNG BAN
     // =========================================================================
+    /**
+     * Chức năng: Thống kê tổng quan phụ cấp toàn công ty, theo từng phòng ban và danh sách chi tiết trong một kỳ lương.
+     * Đầu vào: periodId (ID kỳ lương), departmentId (ID phòng ban cần lọc chi tiết, null để lấy tất cả).
+     * Xử lý & Kết quả: Tra cứu periodRepository, đồng bộ thâm niên, truy vấn employee_allowances qua JdbcTemplate và trả về PeriodAllowanceOverviewDTO.
+     */
     public PeriodAllowanceOverviewDTO getPeriodAllowances(Long periodId, Long departmentId) {
         PayrollPeriod period = periodRepository.findById(periodId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy kỳ lương #" + periodId));
@@ -1035,6 +1145,7 @@ public class PayrollExecutionService {
             String amountType = rs.getString("amount_type");
             BigDecimal baseSalary = rs.getBigDecimal("base_salary");
 
+            // Quy đổi giá trị phụ cấp theo % lương cơ bản hoặc làm tròn mức cố định
             BigDecimal estimated = "PERCENT_BASE_SALARY".equalsIgnoreCase(amountType)
                     ? baseSalary.multiply(cfgAmt).divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
                     : cfgAmt.setScale(0, RoundingMode.HALF_UP);
@@ -1096,6 +1207,11 @@ public class PayrollExecutionService {
     // =========================================================================
     // 4A. BỘ LỌC & LỊCH SỬ LƯƠNG NHÂN VIÊN QUA CÁC KỲ
     // =========================================================================
+    /**
+     * Chức năng: Tra cứu lịch sử bảng lương nhân viên qua các kỳ theo nhiều tiêu chí lọc.
+     * Đầu vào: employeeId (lọc theo nhân viên), departmentId (lọc phòng ban), keyword (mã/tên NV), status (trạng thái đợt lương).
+     * Xử lý & Kết quả: Nâng cấp đợt lương cũ nếu cần, dựng câu SQL động trích xuất công/OT/tổng thu nhập/khấu trừ từ payroll_lines và snapshot JSON, trả về danh sách EmployeePayrollHistoryItemDTO.
+     */
     public List<EmployeePayrollHistoryItemDTO> getEmployeePayrollHistory(
             Long employeeId, Long departmentId, String keyword, String status) {
         upgradeAllLegacyBatchesIfNeeded();
@@ -1168,6 +1284,7 @@ public class PayrollExecutionService {
             params.add(kw);
             params.add(kw);
         }
+        // Phân biệt trạng thái đã công bố (published_at != null) với trạng thái đã chốt nội bộ
         if (status != null && !status.isBlank()) {
             if ("CONG_BO".equalsIgnoreCase(status)) {
                 sql.append(" AND pb.published_at IS NOT NULL");
@@ -1219,6 +1336,11 @@ public class PayrollExecutionService {
     // =========================================================================
     // 4B. THỐNG KÊ CHI PHÍ TIỀN LƯƠNG THEO PHÒNG BAN
     // =========================================================================
+    /**
+     * Chức năng: Thống kê cơ cấu chi phí tiền lương (lương công, OT, phụ cấp, thưởng, khấu trừ, thực nhận, tỷ trọng) theo phòng ban trong một kỳ.
+     * Đầu vào: periodId là ID kỳ lương cần thống kê.
+     * Xử lý & Kết quả: Chọn đợt lương mới nhất có dữ liệu tính toán, tổng hợp theo phòng ban qua JdbcTemplate, tính % tỷ trọng và trả về danh sách DepartmentPayrollCostDTO.
+     */
     public List<DepartmentPayrollCostDTO> getDepartmentCostSummary(Long periodId) {
         PayrollPeriod period = periodRepository.findById(periodId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy kỳ lương #" + periodId));
@@ -1295,6 +1417,7 @@ public class PayrollExecutionService {
             }
         }
 
+        // Tránh chia cho 0 khi tổng quỹ lương toàn công ty bằng 0
         if (totalAllGross.compareTo(BigDecimal.ZERO) <= 0) {
             return rawList;
         }
@@ -1312,6 +1435,11 @@ public class PayrollExecutionService {
         }).toList();
     }
 
+    /**
+     * Chức năng: Tổng hợp số tiền và diễn giải từ các quyết định khen thưởng (ADD) hoặc kỷ luật/khấu trừ (DEDUCT) đã duyệt trong kỳ.
+     * Đầu vào: employeeId (ID nhân viên), start/end (khoảng ngày áp dụng), effect ("ADD" hoặc "DEDUCT").
+     * Xử lý & Kết quả: Truy vấn bảng employee_decisions qua JdbcTemplate và trả về DecisionSummary gồm tổng tiền và chuỗi diễn giải.
+     */
     private DecisionSummary queryApprovedDecisionSummary(Long employeeId, LocalDate start, LocalDate end, String effect) {
         if (jdbc == null) {
             return new DecisionSummary(BigDecimal.ZERO, null);
@@ -1344,6 +1472,11 @@ public class PayrollExecutionService {
         return new DecisionSummary(sumHolder[0], joined);
     }
 
+    /**
+     * Chức năng: Tạo chuỗi JSON snapshot lưu lại toàn bộ thông số đầu vào tại thời điểm tính lương để phục vụ đối soát và kiểm toán.
+     * Đầu vào: profile (hồ sơ lương), attendance (tóm tắt công), workDetail (chi tiết ngày công và vi phạm).
+     * Xử lý & Kết quả: Ghép các thông số nhân viên, lương cơ bản, ngày công, giờ làm, phút trễ và OT thành chuỗi JSON.
+     */
     private String buildSnapshotJson(EmployeeSalaryProfileDTO profile, AttendanceSummaryDTO attendance, EmployeePayrollWorkDetailDTO workDetail) {
         return "{"
                 + "\"employeeId\":" + profile.getEmployeeId() + ","

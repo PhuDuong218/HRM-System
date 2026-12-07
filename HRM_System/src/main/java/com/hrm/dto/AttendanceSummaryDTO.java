@@ -2,7 +2,12 @@ package com.hrm.dto;
 
 import java.math.BigDecimal;
 
+/**
+ * DTO tổng hợp dữ liệu chấm công, tăng ca và nghỉ phép của nhân viên trong kỳ tính lương.
+ * Dùng làm đầu vào cho module tính lương (Payroll) để quy đổi công chuẩn, OT và ngày nghỉ.
+ */
 public class AttendanceSummaryDTO {
+    // ID nhân viên được tổng hợp công
     private Long employeeId;
     private BigDecimal standardWorkDays;  // Số ngày công chuẩn của tháng (ví dụ: 22 ngày)
     private BigDecimal actualWorkDays;    // Số ngày thực tế đi làm (ví dụ: 21 ngày)
@@ -10,8 +15,10 @@ public class AttendanceSummaryDTO {
     private BigDecimal paidLeaveDays;     // Số ngày nghỉ phép hưởng nguyên lương (ví dụ: 1 ngày)
     private BigDecimal unpaidLeaveDays;   // Số ngày nghỉ không lương (ví dụ: 0 ngày)
 
+    // Constructor mặc định phục vụ cơ chế deserialize/mapping dữ liệu
     public AttendanceSummaryDTO() {}
 
+    // Constructor khởi tạo đầy đủ các chỉ số tổng hợp công theo kỳ cho nhân viên
     public AttendanceSummaryDTO(Long employeeId, BigDecimal standardWorkDays, BigDecimal actualWorkDays,
                                 BigDecimal overtimeHours, BigDecimal paidLeaveDays, BigDecimal unpaidLeaveDays) {
         this.employeeId = employeeId;

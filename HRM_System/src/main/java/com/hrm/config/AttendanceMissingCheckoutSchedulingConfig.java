@@ -9,6 +9,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * No database writes or notifications are performed by the scanner.
  * Absent property means DISABLED.
  */
+/**
+ * Cấu hình bật tác vụ lập lịch quét các bản ghi chấm công thiếu giờ ra (missing checkout).
+ * Dùng @ConditionalOnProperty để chỉ bật khi cấu hình = true và @EnableScheduling để kích hoạt cron/scheduler.
+ */
 @Configuration
 @ConditionalOnProperty(name = "hrm.attendance.missing-checkout-scan-enabled", havingValue = "true")
 @EnableScheduling

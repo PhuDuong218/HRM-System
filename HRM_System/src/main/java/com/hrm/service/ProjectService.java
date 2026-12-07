@@ -46,11 +46,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Service xử lý nghiệp vụ quản lý dự án trong hệ thống HRM:
+ * tạo/cập nhật/đóng/xóa dự án, tổng hợp chỉ số tiến độ-chi phí, phân công thành viên và xem dự án cá nhân.
+ * {@code @Service}: đánh dấu bean tầng nghiệp vụ do Spring quản lý.
+ */
 @Service
 public class ProjectService {
 
+    /** DTO nội bộ lưu thông tin phòng ban và chức vụ hiện tại của nhân viên. */
     private record AssignmentLabel(String departmentName, String positionName) {}
 
+    /** DTO nội bộ gom các chỉ số tổng hợp của một dự án (nhân sự, phụ cấp, đầu việc, vấn đề mở, chi phí). */
     private record ProjectAggregate(
             int activeCount,
             BigDecimal monthlyAllowanceSum,
@@ -70,6 +77,11 @@ public class ProjectService {
     private final ProjectExpenseRepository expenseRepository;
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * Chức năng: Khởi tạo {@code ProjectService} với đầy đủ repository và {@code JdbcTemplate}.
+     * Đầu vào / Annotation: {@code @Autowired} chỉ định constructor chính để Spring inject dependency.
+     * Xử lý & Kết quả: Gán các thành phần truy xuất dữ liệu cho service.
+     */
     @Autowired
     public ProjectService(
             ProjectRepository projectRepository,
@@ -99,6 +111,11 @@ public class ProjectService {
         this(projectRepository, memberRepository, employeeRepository, null, null, null, null, jdbcTemplate);
     }
 
+    /**
+     * Chức năng: Tìm kiếm và lấy danh sách dự án theo từ khóa và trạng thái, kèm số liệu tổng hợp.
+     * Đầu vào / Annotation: {@code @Transactional(readOnly = true)} tối ưu giao dịch chỉ đọc; nhận {@code keyword} và {@code status}.
+     * Xử lý & Kết quả: Gọi {@code projectRepository.searchProjects(...)}, tổng hợp chỉ số qua {@code aggregateProjectMetrics(...)} và trả về {@code List<ProjectResponse>}.
+     */
     @Transactional(readOnly = true)
     public List<ProjectResponse> listProjects(String keyword, ProjectStatus status) {
         String normalizedPattern = toLikePattern(keyword);
@@ -115,6 +132,11 @@ public class ProjectService {
                 .toList();
     }
 
+    /**
+     * Chức năng: Lấy thông tin chi tiết một dự án theo ID kèm các chỉ số tổng hợp.
+     * Đầu vào / Annotation: {@code @Transactional(readOnly = true)}; nhận {@code projectId}.
+     * Xử lý & Kết quả: Gọi {@code requireProject} và {@code aggregateProjectMetrics}, trả về {@code ProjectResponse}.
+     */
     @Transactional(readOnly = true)
     public ProjectResponse getProjectById(Long projectId) {
         Project project = requireProject(projectId);
@@ -122,12 +144,18 @@ public class ProjectService {
         return toProjectResponse(project, aggregates.getOrDefault(projectId, ProjectAggregate.EMPTY));
     }
 
+    /**
+     * Chức năng: Tạo mới một dự án và ghi nhận tài khoản người tạo.
+     * Đầu vào / Annotation: {@code @Transactional} đảm bảo rollback khi lỗi; nhận {@code req} và {@code actor}.
+     * Xử lý & Kết quả: Chuẩn hóa dữ liệu, kiểm tra trùng mã dự án, lưu qua {@code projectRepository.saveAndFlush(...)} và trả về {@code ProjectResponse}.
+     */
     @Transactional
     public ProjectResponse createProject(ProjectRequest req, AuthenticatedAccount actor) {
         String code = normalizeCode(req.projectCode());
         String name = normalizeRequiredText(req.projectName(), "Tên dự án không được để trống");
         validateProjectDates(req.startDate(), req.endDate());
 
+        // Kiểm tra trùng mã dự án (không phân biệt hoa thường) trước khi lưu
         if (projectRepository.existsByProjectCodeIgnoreCase(code)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Mã dự án '" + code + "' đã tồn tại trong hệ thống.");
         }
@@ -157,6 +185,11 @@ public class ProjectService {
         }
     }
 
+    /**
+     * Chức năng: Cập nhật thông tin dự án và kiểm tra điều kiện đóng dự án nếu chuyển sang hoàn thành.
+     * Đầu vào / Annotation: {@code @Transactional}; nhận {@code projectId} và {@code req}.
+     * Xử lý & Kết quả: Kiểm tra trùng mã với dự án khác, kiểm tra {@code validateReadyToClose}, lưu qua {@code projectRepository.saveAndFlush(...)} và trả về {@code ProjectResponse}.
+     */
     @Transactional
     public ProjectResponse updateProject(Long projectId, ProjectRequest req) {
         Project entity = requireProject(projectId);
@@ -164,10 +197,12 @@ public class ProjectService {
         String name = normalizeRequiredText(req.projectName(), "Tên dự án không được để trống");
         validateProjectDates(req.startDate(), req.endDate());
 
+        // Không cho phép đổi sang mã đã thuộc về dự án khác
         if (projectRepository.existsByProjectCodeIgnoreCaseAndProjectIdNot(code, projectId)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Mã dự án '" + code + "' đã được sử dụng bởi dự án khác.");
         }
 
+        // Chỉ cho phép chuyển sang HOAN_THANH khi không còn đầu việc/vấn đề nghiêm trọng tồn đọng
         if (req.status() == ProjectStatus.HOAN_THANH && entity.getStatus() != ProjectStatus.HOAN_THANH) {
             validateReadyToClose(projectId);
         }
@@ -200,12 +235,19 @@ public class ProjectService {
         }
     }
 
+    /**
+     * Chức năng: Cập nhật nhanh trạng thái của dự án.
+     * Đầu vào / Annotation: {@code @Transactional}; nhận {@code projectId} và {@code status}.
+     * Xử lý & Kết quả: Kiểm tra điều kiện đóng dự án nếu chuyển sang {@code HOAN_THANH}, lưu qua {@code projectRepository.saveAndFlush(...)} và trả về {@code ProjectResponse}.
+     */
     @Transactional
     public ProjectResponse updateProjectStatus(Long projectId, ProjectStatus status) {
+        // Trạng thái bắt buộc phải được truyền lên
         if (status == null) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Trạng thái dự án không được để trống.");
         }
         Project entity = requireProject(projectId);
+        // Ràng buộc điều kiện hoàn thành dự án trước khi đóng
         if (status == ProjectStatus.HOAN_THANH && entity.getStatus() != ProjectStatus.HOAN_THANH) {
             validateReadyToClose(projectId);
         }
@@ -216,6 +258,11 @@ public class ProjectService {
         return toProjectResponse(saved, aggregates.getOrDefault(projectId, ProjectAggregate.EMPTY));
     }
 
+    /**
+     * Chức năng: Xóa dự án khi chưa phát sinh dữ liệu nghiệp vụ liên quan.
+     * Đầu vào / Annotation: {@code @Transactional}; nhận {@code projectId}.
+     * Xử lý & Kết quả: Kiểm tra dữ liệu liên quan ở nhân sự, đầu việc, báo cáo, vấn đề, chi phí; nếu trống thì xóa qua {@code projectRepository.delete(entity)}.
+     */
     @Transactional
     public void deleteProject(Long projectId) {
         Project entity = requireProject(projectId);
@@ -235,6 +282,7 @@ public class ProjectService {
         if (expenseRepository != null && expenseRepository.existsByProject_ProjectId(projectId)) {
             blockers.add("chi phí phát sinh");
         }
+        // Chặn xóa nếu dự án đã phát sinh dữ liệu lịch sử hoặc vận hành
         if (!blockers.isEmpty()) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
@@ -244,6 +292,11 @@ public class ProjectService {
         projectRepository.delete(entity);
     }
 
+    /**
+     * Chức năng: Lấy danh sách thành viên của một dự án (tất cả hoặc chỉ thành viên đang tham gia).
+     * Đầu vào / Annotation: {@code @Transactional(readOnly = true)}; nhận {@code projectId} và {@code activeOnly}.
+     * Xử lý & Kết quả: Gọi {@code memberRepository.findMembersByProjectId(...)}, nạp phòng ban/chức vụ hiện tại và trả về {@code List<ProjectMemberResponse>}.
+     */
     @Transactional(readOnly = true)
     public List<ProjectMemberResponse> listMembers(Long projectId, Boolean activeOnly) {
         requireProject(projectId);
@@ -260,16 +313,23 @@ public class ProjectService {
                 .toList();
     }
 
+    /**
+     * Chức năng: Phân công một nhân viên đang làm việc vào dự án.
+     * Đầu vào / Annotation: {@code @Transactional}; nhận {@code projectId} và {@code req}.
+     * Xử lý & Kết quả: Kiểm tra nhân viên ở trạng thái {@code DANG_LAM} và chưa tham gia song song, lưu qua {@code memberRepository.saveAndFlush(...)} và trả về {@code ProjectMemberResponse}.
+     */
     @Transactional
     public ProjectMemberResponse addMember(Long projectId, ProjectMemberRequest req) {
         Project project = requireProject(projectId);
         Employee employee = employeeRepository.findById(req.employeeId())
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân viên #" + req.employeeId()));
 
+        // Chỉ cho phép phân công nhân viên đang làm việc chính thức
         if (employee.getEmploymentStatus() != EmploymentStatus.DANG_LAM) {
             throw new BusinessException(HttpStatus.CONFLICT, "Chỉ được phân công nhân viên đang làm việc vào dự án.");
         }
 
+        // Chặn phân công trùng nhân viên đang có suất tham gia chưa kết thúc trong cùng dự án
         if (memberRepository.existsByProject_ProjectIdAndEmployee_EmployeeIdAndLeftDateIsNull(projectId, employee.getEmployeeId())) {
             throw new BusinessException(
                     HttpStatus.CONFLICT,
@@ -298,6 +358,11 @@ public class ProjectService {
         }
     }
 
+    /**
+     * Chức năng: Cập nhật vai trò, phụ cấp, ngày tham gia hoặc ghi chú của thành viên dự án.
+     * Đầu vào / Annotation: {@code @Transactional}; nhận {@code projectId}, {@code memberId} và {@code req}.
+     * Xử lý & Kết quả: Kiểm tra hợp lệ ngày tham gia so với ngày rời dự án, lưu qua {@code memberRepository.saveAndFlush(...)} và trả về {@code ProjectMemberResponse}.
+     */
     @Transactional
     public ProjectMemberResponse updateMember(Long projectId, Long memberId, ProjectMemberUpdateRequest req) {
         ProjectMember member = memberRepository.findByProjectMemberIdAndProject_ProjectId(memberId, projectId)
@@ -310,6 +375,7 @@ public class ProjectService {
             member.setProjectAllowance(sanitizeNonNegativeMoney(req.monthlyAllowance(), "Phụ cấp dự án hàng tháng phải lớn hơn hoặc bằng 0."));
         }
         if (req.joinedDate() != null) {
+            // Nếu thành viên đã có ngày rời dự án thì ngày tham gia không được vượt quá ngày đó
             if (member.getLeftDate() != null && member.getLeftDate().isBefore(req.joinedDate())) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "Ngày bắt đầu tham gia không được sau ngày rời dự án.");
             }
@@ -325,17 +391,24 @@ public class ProjectService {
         return toMemberResponse(saved, labels.get(empId));
     }
 
+    /**
+     * Chức năng: Ghi nhận ngày kết thúc tham gia dự án cho thành viên.
+     * Đầu vào / Annotation: {@code @Transactional}; nhận {@code projectId}, {@code memberId} và {@code req}.
+     * Xử lý & Kết quả: Kiểm tra thành viên chưa kết thúc trước đó và ngày rời hợp lệ, lưu qua {@code memberRepository.saveAndFlush(...)} và trả về {@code ProjectMemberResponse}.
+     */
     @Transactional
     public ProjectMemberResponse endMemberParticipation(Long projectId, Long memberId, ProjectMemberEndRequest req) {
         ProjectMember member = memberRepository.findByProjectMemberIdAndProject_ProjectId(memberId, projectId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy thành viên #" + memberId + " trong dự án #" + projectId));
 
+        // Chặn kết thúc lại nếu thành viên đã rời dự án trước đó
         if (member.getLeftDate() != null) {
             throw new BusinessException(HttpStatus.CONFLICT, "Nhân viên này đã kết thúc tham gia dự án vào ngày " + member.getLeftDate() + ".");
         }
         if (req.leftDate() == null) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Ngày kết thúc tham gia không được để trống.");
         }
+        // Đảm bảo ngày rời dự án không sớm hơn ngày bắt đầu tham gia
         if (req.leftDate().isBefore(member.getJoinedDate())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Ngày rời dự án không được nhỏ hơn ngày bắt đầu tham gia (" + member.getJoinedDate() + ").");
         }
@@ -363,6 +436,7 @@ public class ProjectService {
      */
     @Transactional(readOnly = true)
     public List<MyProjectResponse> getMyProjects(AuthenticatedAccount actor) {
+        // Chỉ cho phép truy cập khi tài khoản đã liên kết với hồ sơ nhân viên
         if (actor == null || actor.employeeId() == null) {
             throw new BusinessException(HttpStatus.FORBIDDEN, "Tài khoản hiện tại chưa được liên kết hồ sơ nhân viên.");
         }
@@ -376,6 +450,7 @@ public class ProjectService {
                 .map(pm -> pm.getProject().getProjectId())
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
+        // Gom nhóm toàn bộ thành viên theo từng dự án để hiển thị danh sách đồng đội
         List<ProjectMember> allProjectMembers = memberRepository.findAllByProjectIdsWithEmployee(projectIds);
         Map<Long, List<ProjectMember>> membersByProject = new HashMap<>();
         Set<Long> allEmployeeIds = new LinkedHashSet<>();
@@ -386,6 +461,7 @@ public class ProjectService {
 
         Map<Long, AssignmentLabel> assignmentLabels = loadActiveAssignments(allEmployeeIds);
 
+        // Thống kê tổng đầu việc và đầu việc chưa xong được giao cho chính nhân viên đang đăng nhập
         Map<Long, long[]> myTaskStats = new HashMap<>();
         if (taskRepository != null) {
             for (Object[] row : taskRepository.summarizeMyTaskCounts(projectIds, actor.employeeId())) {
@@ -462,6 +538,7 @@ public class ProjectService {
                         projectId, ProjectIssueSeverity.NGHIEM_TRONG, ProjectIssueStatus.DA_GIAI_QUYET)
                 : 0L;
 
+        // Báo lỗi xung đột nếu còn đầu việc chưa xong hoặc rủi ro nghiêm trọng chưa xử lý
         if (unfinishedTasks > 0 || unresolvedCriticalIssues > 0) {
             List<String> reasons = new ArrayList<>();
             if (unfinishedTasks > 0) {
@@ -476,11 +553,21 @@ public class ProjectService {
         }
     }
 
+    /**
+     * Chức năng: Tìm dự án theo ID hoặc báo lỗi {@code 404} nếu không tồn tại.
+     * Đầu vào: {@code projectId} (ID dự án).
+     * Xử lý & Kết quả: Gọi {@code projectRepository.findById(projectId)} và trả về entity {@code Project}.
+     */
     private Project requireProject(Long projectId) {
         return projectRepository.findById(projectId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy dự án #" + projectId));
     }
 
+    /**
+     * Chức năng: Tổng hợp các chỉ số vận hành cho nhiều dự án cùng lúc để tránh N+1 query.
+     * Đầu vào: {@code projectIds} (danh sách ID dự án).
+     * Xử lý & Kết quả: Truy vấn gom từ {@code memberRepository}, {@code taskRepository}, {@code issueRepository}, {@code expenseRepository} và trả về {@code Map<Long, ProjectAggregate>}.
+     */
     private Map<Long, ProjectAggregate> aggregateProjectMetrics(Collection<Long> projectIds) {
         if (projectIds == null || projectIds.isEmpty()) {
             return Collections.emptyMap();
@@ -532,12 +619,18 @@ public class ProjectService {
         return result;
     }
 
+    /**
+     * Chức năng: Truy vấn phòng ban và chức vụ đang hiệu lực của danh sách nhân viên.
+     * Đầu vào: {@code employeeIds} (tập ID nhân viên).
+     * Xử lý & Kết quả: Thực thi SQL {@code OUTER APPLY} qua {@code jdbcTemplate} và trả về {@code Map<Long, AssignmentLabel>}.
+     */
     private Map<Long, AssignmentLabel> loadActiveAssignments(Collection<Long> employeeIds) {
         if (jdbcTemplate == null || employeeIds == null || employeeIds.isEmpty()) {
             return Collections.emptyMap();
         }
         List<Long> idList = new ArrayList<>(new LinkedHashSet<>(employeeIds));
         String placeholders = idList.stream().map(id -> "?").collect(Collectors.joining(", "));
+        // Lấy quyết định điều chuyển/bổ nhiệm mới nhất đang còn hiệu lực tại ngày hiện tại
         String sql = """
                 SELECT e.employee_id,
                        d.department_name,
@@ -568,6 +661,11 @@ public class ProjectService {
         return map;
     }
 
+    /**
+     * Chức năng: Ánh xạ entity {@code Project} và số liệu tổng hợp sang DTO {@code ProjectResponse}.
+     * Đầu vào: {@code p} (entity dự án) và {@code agg} (chỉ số tổng hợp).
+     * Xử lý & Kết quả: Điền giá trị mặc định cho các trường có thể null và trả về {@code ProjectResponse}.
+     */
     private ProjectResponse toProjectResponse(Project p, ProjectAggregate agg) {
         return new ProjectResponse(
                 p.getProjectId(),
@@ -590,6 +688,11 @@ public class ProjectService {
                 p.getUpdatedAt());
     }
 
+    /**
+     * Chức năng: Ánh xạ entity {@code ProjectMember} cùng phòng ban/chức vụ sang DTO {@code ProjectMemberResponse}.
+     * Đầu vào: {@code pm} (bản ghi thành viên) và {@code label} (phòng ban, chức vụ).
+     * Xử lý & Kết quả: Trả về {@code ProjectMemberResponse} phục vụ hiển thị.
+     */
     private ProjectMemberResponse toMemberResponse(ProjectMember pm, AssignmentLabel label) {
         Employee emp = pm.getEmployee();
         return new ProjectMemberResponse(
@@ -607,11 +710,21 @@ public class ProjectService {
                 pm.getNote());
     }
 
+    /**
+     * Chức năng: Chuẩn hóa mã dự án (bắt buộc nhập, cắt khoảng trắng và viết hoa).
+     * Đầu vào: {@code raw} (chuỗi mã thô).
+     * Xử lý & Kết quả: Gọi {@code normalizeRequiredText} và chuyển chữ in hoa.
+     */
     private String normalizeCode(String raw) {
         String trimmed = normalizeRequiredText(raw, "Mã dự án không được để trống");
         return trimmed.toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * Chức năng: Kiểm tra chuỗi bắt buộc không rỗng và cắt khoảng trắng hai đầu.
+     * Đầu vào: {@code raw} (chuỗi cần kiểm tra) và {@code message} (thông báo lỗi nếu trống).
+     * Xử lý & Kết quả: Ném {@code BusinessException} nếu rỗng, ngược lại trả về chuỗi đã trim.
+     */
     private String normalizeRequiredText(String raw, String message) {
         if (raw == null || raw.trim().isEmpty()) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, message);
@@ -619,6 +732,11 @@ public class ProjectService {
         return raw.trim();
     }
 
+    /**
+     * Chức năng: Chuẩn hóa chuỗi tùy chọn.
+     * Đầu vào: {@code raw} (chuỗi đầu vào có thể null/rỗng).
+     * Xử lý & Kết quả: Trả về {@code null} nếu rỗng sau khi trim, ngược lại trả về chuỗi đã trim.
+     */
     private String normalizeOptionalText(String raw) {
         if (raw == null) {
             return null;
@@ -627,6 +745,11 @@ public class ProjectService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /**
+     * Chức năng: Kiểm tra số tiền hợp lệ không âm.
+     * Đầu vào: {@code raw} (số tiền) và {@code message} (thông báo lỗi khi âm).
+     * Xử lý & Kết quả: Trả về {@code BigDecimal.ZERO} nếu null, ném {@code BusinessException} nếu nhỏ hơn 0.
+     */
     private BigDecimal sanitizeNonNegativeMoney(BigDecimal raw, String message) {
         if (raw == null) {
             return BigDecimal.ZERO;
@@ -637,6 +760,11 @@ public class ProjectService {
         return raw;
     }
 
+    /**
+     * Chức năng: Kiểm tra giá trị phần trăm tiến độ nằm trong khoảng 0 đến 100.
+     * Đầu vào: {@code raw} (tiến độ mới) và {@code fallback} (giá trị mặc định nếu null).
+     * Xử lý & Kết quả: Ném {@code BusinessException} nếu ngoài khoảng 0..100, ngược lại trả về giá trị hợp lệ.
+     */
     private int sanitizeProgress(Integer raw, int fallback) {
         int val = raw != null ? raw : fallback;
         if (val < 0 || val > 100) {
@@ -645,6 +773,11 @@ public class ProjectService {
         return val;
     }
 
+    /**
+     * Chức năng: Kiểm tra tính hợp lệ của mốc thời gian dự án.
+     * Đầu vào: {@code startDate} (ngày bắt đầu) và {@code endDate} (ngày kết thúc dự kiến).
+     * Xử lý & Kết quả: Bắt buộc có {@code startDate} và đảm bảo {@code endDate} không nhỏ hơn {@code startDate}.
+     */
     private void validateProjectDates(LocalDate startDate, LocalDate endDate) {
         if (startDate == null) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Ngày bắt đầu dự án không được để trống.");
@@ -654,6 +787,11 @@ public class ProjectService {
         }
     }
 
+    /**
+     * Chức năng: Tạo mẫu tìm kiếm {@code LIKE} chữ thường và escape ký tự đặc biệt SQL.
+     * Đầu vào: {@code keyword} (từ khóa tìm kiếm).
+     * Xử lý & Kết quả: Escape {@code !}, {@code %}, {@code _} và bọc trong {@code %...%}, trả về {@code null} nếu rỗng.
+     */
     private String toLikePattern(String keyword) {
         if (keyword == null || keyword.trim().isEmpty()) {
             return null;

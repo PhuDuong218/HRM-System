@@ -24,6 +24,10 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+/**
+ * Service xử lý nghiệp vụ xác thực người dùng, quản lý phiên JWT (API và Web),
+ * truy xuất hồ sơ người dùng hiện tại, đăng xuất và đổi/đặt lại mật khẩu.
+ */
 @Service
 public class AuthService {
 
@@ -34,6 +38,9 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
+    /**
+     * Khởi tạo AuthService với các repository tài khoản/nhân sự/audit cùng bộ mã hóa mật khẩu và dịch vụ JWT.
+     */
     public AuthService(
             AccountRepository accountRepository,
             EmployeeRepository employeeRepository,
@@ -50,19 +57,36 @@ public class AuthService {
         this.jwtService = jwtService;
     }
 
+    /**
+     * Chức năng: Đăng nhập lấy JWT cho phiên gọi API tiêu chuẩn.
+     * Đầu vào: LoginRequest chứa tên đăng nhập và mật khẩu.
+     * Xử lý & Kết quả: Ủy quyền cho hàm login nội bộ với webSession = false, trả về LoginResponse.
+     */
     public LoginResponse login(LoginRequest request) {
         return login(request, false);
     }
 
+    /**
+     * Chức năng: Đăng nhập lấy JWT cho phiên giao diện Web (áp dụng thời gian chờ nhàn rỗi web).
+     * Đầu vào: LoginRequest chứa tên đăng nhập và mật khẩu.
+     * Xử lý & Kết quả: Ủy quyền cho hàm login nội bộ với webSession = true, trả về LoginResponse.
+     */
     public LoginResponse loginWeb(LoginRequest request) {
         return login(request, true);
     }
 
+    /**
+     * Chức năng: Xác thực thông tin đăng nhập và phát hành JWT phù hợp loại phiên.
+     * Đầu vào: LoginRequest và cờ webSession phân biệt phiên web hay API.
+     * Xử lý & Kết quả: Kiểm tra tài khoản tồn tại, đang hoạt động, nhân viên đang làm việc và khớp mật khẩu;
+     * phát hành token qua JwtService và trả về LoginResponse.
+     */
     private LoginResponse login(LoginRequest request, boolean webSession) {
         Account account = accountRepository.findByUsername(request.username())
                 .orElseThrow(() -> new BadCredentialsException(
                         "Tên đăng nhập hoặc mật khẩu không đúng"));
 
+        // Chỉ cho phép đăng nhập khi tài khoản đang mở, nhân viên ở trạng thái ĐANG LÀM và đúng mật khẩu
         if (!account.isActive()
                 || !employeeRepository.existsByEmployeeIdAndEmploymentStatus(
                         account.getEmployeeId(),
@@ -90,6 +114,11 @@ public class AuthService {
                 webSession ? jwtService.getWebIdleSeconds() : jwtService.getExpirationSeconds());
     }
 
+    /**
+     * Chức năng: Gia hạn (refresh) JWT cho phiên đăng nhập Web đang hoạt động.
+     * Đầu vào: Thông tin tài khoản đã xác thực (AuthenticatedAccount) và chuỗi JWT hiện tại.
+     * Xử lý & Kết quả: Giải mã và xác minh cờ web_session, token_version, account_id trùng khớp trước khi cấp token mới.
+     */
     public LoginResponse refreshWeb(AuthenticatedAccount account, String token) {
         io.jsonwebtoken.Claims claims;
         try {
@@ -99,6 +128,7 @@ public class AuthService {
         }
         Integer version = claims.get("token_version", Integer.class);
         Long accountId = claims.get("account_id", Long.class);
+        // Từ chối gia hạn nếu không phải token web session hoặc token không thuộc về tài khoản hiện tại
         if (!Boolean.TRUE.equals(claims.get("web_session", Boolean.class)) || version == null
                 || !account.accountId().equals(accountId)) {
             throw new BadCredentialsException("Phiên đăng nhập không hợp lệ");
@@ -108,10 +138,16 @@ public class AuthService {
         return new LoginResponse(refreshed, "Bearer", jwtService.getWebIdleSeconds());
     }
 
+    /**
+     * Chức năng: Lấy thông tin cá nhân và vị trí công tác hiện tại của người dùng đang đăng nhập.
+     * Đầu vào: AuthenticatedAccount trích từ SecurityContext.
+     * Xử lý & Kết quả: Truy vấn EmployeeRepository và EmployeeAssignmentRepository, trả về CurrentUserResponse.
+     */
     public CurrentUserResponse currentUser(AuthenticatedAccount account) {
         var employee = employeeRepository.findById(account.employeeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân viên của tài khoản"));
         var assignments = assignmentRepository.findCurrentAssignments(account.employeeId());
+        // Chỉ gắn tên phòng ban/chức vụ khi nhân viên có duy nhất một phân công hiện hành rõ ràng
         var assignment = assignments.size() == 1 ? assignments.get(0) : null;
         return new CurrentUserResponse(
                 account.username(), account.roleCode(), employee.getEmployeeCode(), employee.getFullName(),
@@ -121,6 +157,11 @@ public class AuthService {
                 assignment == null ? null : assignment.getPosition().getPositionName());
     }
 
+    /**
+     * Chức năng: Đăng xuất và vô hiệu hóa toàn bộ JWT đã cấp trước đó của tài khoản.
+     * Annotation: @Transactional đảm bảo thao tác khóa bản ghi và cập nhật tokenVersion diễn ra nguyên tử.
+     * Xử lý & Kết quả: Khóa bản ghi qua findByIdForUpdate, tăng tokenVersion và lưu ngay xuống DB.
+     */
     @Transactional
     public void logout(Long accountId) {
         // Serialize revocations and verify persistence through the versioned entity,
@@ -132,6 +173,11 @@ public class AuthService {
         accountRepository.saveAndFlush(account);
     }
 
+    /**
+     * Chức năng: Đổi mật khẩu cho chính tài khoản đang đăng nhập.
+     * Annotation: @Transactional đảm bảo cập nhật mật khẩu và ghi audit trong cùng một giao dịch.
+     * Xử lý & Kết quả: Xác minh tài khoản hoạt động, kiểm tra mật khẩu mới, đối chiếu mật khẩu cũ rồi cập nhật và ghi audit PASSWORD_CHANGED.
+     */
     @Transactional
     public void changePassword(
             Long accountId,
@@ -166,6 +212,11 @@ public class AuthService {
                 "PASSWORD_CHANGED");
     }
 
+    /**
+     * Chức năng: Cho phép ADMIN đặt lại mật khẩu cho một tài khoản khác.
+     * Annotation: @Transactional đảm bảo cập nhật mật khẩu và lưu nhật ký bảo mật đồng bộ.
+     * Xử lý & Kết quả: Kiểm tra quyền ADMIN, chặn tự reset chính mình, xác thực tài khoản đích và cập nhật kèm audit PASSWORD_RESET.
+     */
     @Transactional
     public void resetPassword(
             Long actorAccountId,
@@ -174,11 +225,13 @@ public class AuthService {
 
         Account actor = getActiveAccount(actorAccountId);
 
+        // Bảo vệ nghiệp vụ: chỉ vai trò ADMIN mới được đặt lại mật khẩu cho tài khoản khác
         if (!"ADMIN".equals(actor.getRole().getRoleCode())) {
             throw new AccessDeniedException(
                     "Chỉ ADMIN được reset mật khẩu tài khoản khác");
         }
 
+        // Không cho phép ADMIN dùng chức năng reset cho chính tài khoản của mình
         if (actorAccountId.equals(targetAccountId)) {
             throw new IllegalArgumentException(
                     "Dùng chức năng đổi mật khẩu cho tài khoản của chính mình");
@@ -197,6 +250,11 @@ public class AuthService {
                 "PASSWORD_RESET");
     }
 
+    /**
+     * Chức năng: Hàm dùng chung để băm mật khẩu mới, cập nhật DB và ghi nhận nhật ký audit.
+     * Đầu vào: ID người thực hiện, ID tài khoản đích, mật khẩu thô và mã hành động audit.
+     * Xử lý & Kết quả: Tăng tokenVersion để thu hồi phiên cũ và lưu AuditLog vào bảng accounts.
+     */
     private void updatePassword(
             Long actorAccountId,
             Long targetAccountId,
@@ -205,6 +263,7 @@ public class AuthService {
 
         String passwordHash = passwordEncoder.encode(rawPassword);
 
+        // Cập nhật mật khẩu đồng thời tăng token_version để ép các phiên cũ đăng nhập lại
         if (accountRepository.updatePasswordAndIncrementTokenVersion(
                 targetAccountId, passwordHash) != 1) {
 
@@ -220,6 +279,11 @@ public class AuthService {
                 "Password security operation"));
     }
 
+    /**
+     * Chức năng: Lấy tài khoản và xác minh tài khoản cùng nhân viên liên kết đều đang ở trạng thái hoạt động.
+     * Đầu vào: accountId cần kiểm tra.
+     * Kết quả: Trả về thực thể Account hợp lệ hoặc ném AccessDeniedException nếu bị khóa/nghỉ việc.
+     */
     private Account getActiveAccount(Long accountId) {
         Account account = accountRepository.findById(accountId)
                 .orElseThrow(() -> new IllegalArgumentException(
@@ -237,10 +301,16 @@ public class AuthService {
         return account;
     }
 
+    /**
+     * Chức năng: Kiểm tra tính hợp lệ của mật khẩu mới trước khi mã hóa.
+     * Đầu vào: Mật khẩu mới và chuỗi xác nhận mật khẩu.
+     * Xử lý & Kết quả: Chặn mật khẩu vượt quá 72 byte UTF-8 (giới hạn BCrypt) và kiểm tra khớp mật khẩu xác nhận.
+     */
     private void validateNewPassword(
             String newPassword,
             String confirmPassword) {
 
+        // Giới hạn 72 byte UTF-8 để tránh thuật toán BCrypt tự cắt bớt phần đuôi mật khẩu
         if (newPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
             throw new IllegalArgumentException("Mật khẩu không được vượt quá 72 byte UTF-8");
         }

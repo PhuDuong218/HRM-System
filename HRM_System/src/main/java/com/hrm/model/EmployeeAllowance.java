@@ -6,22 +6,35 @@ import com.hrm.enums.AllowanceCalculationBasis;
 import com.hrm.enums.AllowanceAmountType;
 import jakarta.persistence.*;
 
+/**
+ * Entity lưu thông tin phụ cấp áp dụng cho từng nhân viên theo giai đoạn hiệu lực (kế thừa BaseEntity).
+ * Annotation @Entity đánh dấu thực thể JPA và @Table(name="employee_allowances",schema="dbo") ánh xạ tới bảng dbo.employee_allowances.
+ */
 @Entity
 @Table(name="employee_allowances",schema="dbo")
 public class EmployeeAllowance extends BaseEntity {
+    // Khóa chính tự tăng (@Id, GenerationType.IDENTITY) của bản ghi phụ cấp nhân viên.
     @Id @GeneratedValue(strategy=GenerationType.IDENTITY)
     @Column(name="employee_allowance_id") private Long employeeAllowanceId;
+    // Nhân viên được hưởng phụ cấp (@ManyToOne LAZY tránh tải thừa dữ liệu; @JoinColumn employee_id bắt buộc).
     @ManyToOne(fetch=FetchType.LAZY,optional=false)
     @JoinColumn(name="employee_id",nullable=false) private Employee employee;
+    // Loại phụ cấp áp dụng (@ManyToOne LAZY; @JoinColumn allowance_type_id bắt buộc).
     @ManyToOne(fetch=FetchType.LAZY,optional=false)
     @JoinColumn(name="allowance_type_id",nullable=false) private AllowanceType allowanceType;
+    // Ngày bắt đầu áp dụng phụ cấp (bắt buộc).
     @Column(name="effective_from",nullable=false) private LocalDate effectiveFrom;
+    // Ngày kết thúc áp dụng phụ cấp (null nếu vẫn còn hiệu lực).
     @Column(name="effective_to") private LocalDate effectiveTo;
+    // Căn cứ tính phụ cấp (THEO_KY, THEO_NGAY_CONG, THEO_GIO); @Enumerated(EnumType.STRING) lưu tên enum dạng chuỗi.
     @Enumerated(EnumType.STRING)
     @Column(name="calculation_basis",nullable=false,length=20) private AllowanceCalculationBasis calculationBasis;
+    // Mức phụ cấp (số tiền cố định hoặc % tùy theo amountType).
     @Column(name="amount",nullable=false,precision=19,scale=4) private BigDecimal amount;
+    // Kiểu giá trị phụ cấp (FIXED hoặc PERCENT_BASE_SALARY), mặc định FIXED; lưu chuỗi bằng @Enumerated(EnumType.STRING).
     @Enumerated(EnumType.STRING)
     @Column(name="amount_type",nullable=false,length=24) private AllowanceAmountType amountType = AllowanceAmountType.FIXED;
+    // Ghi chú điều kiện hưởng phụ cấp (nếu có).
     @Column(name="condition_note",length=1000) private String conditionNote;
 
     public EmployeeAllowance() {}

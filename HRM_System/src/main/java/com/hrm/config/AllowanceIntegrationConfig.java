@@ -22,14 +22,24 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Lớp cấu hình tích hợp nguồn dữ liệu ngày công phục vụ tính phụ cấp cho nhân viên.
+ * Annotation @Configuration đánh dấu lớp khai báo các Spring Bean cấu hình.
+ */
 @Configuration
 public class AllowanceIntegrationConfig {
 
+    /**
+     * Chức năng: Cung cấp bean nguồn dữ liệu công đủ điều kiện tính phụ cấp lấy từ CSDL chấm công.
+     * Đầu vào / Annotation: JdbcTemplate dùng truy vấn SQL; @Bean @Primary ưu tiên dùng bean này làm mặc định.
+     * Xử lý & Kết quả: Trả về AllowanceWorkSource tổng hợp từng ngày công và số giờ làm việc thực tế trong khoảng thời gian.
+     */
     @Bean
     @Primary
     public AllowanceWorkSource databaseAllowanceWorkSource(JdbcTemplate jdbc) {
         return (employeeId, from, to) -> {
             Map<LocalDate, EligibleAllowanceDay> byDate = new HashMap<>();
+            // Truy vấn lịch làm việc kết hợp dữ liệu chấm công (ưu tiên giá trị đã duyệt) trong khoảng ngày yêu cầu
             jdbc.query("""
                 SELECT ws.work_date,
                        COALESCE(ar.check_in_reviewed_value, ar.actual_start) AS eff_start,
@@ -47,6 +57,7 @@ public class AllowanceIntegrationConfig {
                 Timestamp sTs = rs.getTimestamp("eff_start");
                 Timestamp eTs = rs.getTimestamp("eff_end");
                 int brk = rs.getInt("break_mins");
+                // Chỉ tính ngày công hợp lệ khi trạng thái là DI_LAM và có đủ giờ vào/ra; quy đổi giờ làm tối đa 24h
                 if ("DI_LAM".equals(res) && sTs != null && eTs != null) {
                     LocalDateTime s = sTs.toLocalDateTime();
                     LocalDateTime e = eTs.toLocalDateTime();
@@ -58,6 +69,7 @@ public class AllowanceIntegrationConfig {
             }, employeeId, from, to);
 
             List<EligibleAllowanceDay> allDays = new ArrayList<>();
+            // Lấp đầy danh sách liên tục từ ngày bắt đầu đến ngày kết thúc (ngày nghỉ gán công = 0)
             for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
                 allDays.add(byDate.getOrDefault(d, new EligibleAllowanceDay(d, BigDecimal.ZERO, BigDecimal.ZERO)));
             }
@@ -65,10 +77,16 @@ public class AllowanceIntegrationConfig {
         };
     }
 
+    /**
+     * Chức năng: Cung cấp bean dự phòng khi hệ thống chưa cấu hình nguồn dữ liệu công phụ cấp nào khác.
+     * Annotation: @Bean @ConditionalOnMissingBean chỉ kích hoạt nếu chưa có bean AllowanceWorkSource trong context.
+     * Xử lý & Kết quả: Ném BusinessException mã 503 thông báo chưa kết nối nguồn công phụ cấp.
+     */
     @Bean
     @ConditionalOnMissingBean(AllowanceWorkSource.class)
     public AllowanceWorkSource unconfiguredAllowanceWorkSource() {
         return (employeeId, from, to) -> {
+            // Chặn tính phụ cấp khi thiếu cấu hình nguồn dữ liệu chấm công
             throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,
                     "Chưa nối nguồn công đủ điều kiện cho phụ cấp");
         };

@@ -25,6 +25,11 @@ import org.springframework.web.server.ResponseStatusException;
  * period_end).
  * Access: ADMIN (all) or HR (EMPLOYEE accounts inside their department scope).
  */
+/**
+ * Service chỉ đọc tổng hợp số phút OT hợp lệ làm đầu vào cho kỳ tính lương ({@code payroll_periods}).
+ * Chỉ ghi nhận đơn đã duyệt ({@code DA_DUYET}), đã xác nhận giờ thực tế và không tính phần OT vượt khung chưa duyệt.
+ * Gắn {@link org.springframework.stereotype.Service @Service} để Spring quản lý ở tầng nghiệp vụ.
+ */
 @Service
 public class OvertimePayrollInputService {
     private final JdbcTemplate db;
@@ -32,6 +37,9 @@ public class OvertimePayrollInputService {
     private final OvertimeDailyLedger ledger;
     private final OvertimeRecognizedMinutes recognition;
 
+    /**
+     * Khởi tạo service đầu vào OT tính lương với {@code JdbcTemplate} và các service phân quyền, sổ cái, quy đổi phút.
+     */
     public OvertimePayrollInputService(JdbcTemplate db, OvertimePermissionService permissions,
             OvertimeDailyLedger ledger, OvertimeRecognizedMinutes recognition) {
         this.recognition = recognition;
@@ -40,17 +48,35 @@ public class OvertimePayrollInputService {
         this.ledger = ledger;
     }
 
+    /**
+     * Chức năng: Lấy dữ liệu OT đầu vào cho kỳ lương theo nửa khoảng mở {@code [period_start, period_end)}.
+     * Đầu vào: tài khoản đăng nhập ({@code principal}) và mã kỳ lương ({@code periodId}).
+     * Xử lý & Kết quả: Ủy quyền cho {@link #readPeriod} với {@code inclusiveEnd = false} và trả về {@link PayrollInputs}.
+     */
     public PayrollInputs forPeriod(AuthenticatedAccount principal, long periodId) {
         return readPeriod(principal, periodId, false);
     }
 
+    /**
+     * Chức năng: Lấy dữ liệu OT đầu vào cho kỳ lương có tính gộp cả ngày kết thúc kỳ ({@code period_end}).
+     * Đầu vào: tài khoản đăng nhập ({@code principal}) và mã kỳ lương ({@code periodId}).
+     * Xử lý & Kết quả: Ủy quyền cho {@link #readPeriod} với {@code inclusiveEnd = true} và trả về {@link PayrollInputs}.
+     */
     PayrollInputs forPayrollPeriod(AuthenticatedAccount principal, long periodId) {
         return readPeriod(principal, periodId, true);
     }
 
+    /**
+     * Chức năng: Kiểm tra quyền, truy vấn kỳ lương và tổng hợp chi tiết từng ngày OT hợp lệ theo nhân viên.
+     * Đầu vào: {@code principal}, {@code periodId}, cờ {@code inclusiveEnd} xác định biên cuối của kỳ lương.
+     * Xử lý & Kết quả: Gọi {@link OvertimePermissionService#requirePayrollRead}, truy vấn {@code dbo.payroll_periods}
+     * và {@code dbo.overtime_requests}, lọc theo phạm vi phòng ban nếu là HR, dùng {@link OvertimeRecognizedMinutes#recognize}
+     * tách phút hợp lệ theo ngày và trả về {@link PayrollInputs}.
+     */
     private PayrollInputs readPeriod(AuthenticatedAccount principal, long periodId, boolean inclusiveEnd) {
         var actor = permissions.requirePayrollRead(principal);
         boolean admin = "ADMIN".equals(actor.roleCode());
+        // Chỉ cho phép ADMIN hoặc HR đọc dữ liệu OT đầu vào phục vụ tính lương
         if (!admin && !"HR".equals(actor.roleCode()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "OT payroll input access denied");
 
@@ -58,6 +84,7 @@ public class OvertimePayrollInputService {
                 (rs, i) -> new Object[] { rs.getString(1), rs.getObject(2, LocalDate.class),
                         rs.getObject(3, LocalDate.class) },
                 periodId);
+        // Đảm bảo kỳ lương tồn tại duy nhất trong hệ thống
         if (periods.size() != 1)
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Payroll period not found");
         String code = (String) periods.get(0)[0];
@@ -81,6 +108,7 @@ public class OvertimePayrollInputService {
                   AND o.actual_start<? AND o.actual_end>?
                 """);
         List<Object> args = new ArrayList<>(List.of(end.atStartOfDay(), start.atStartOfDay()));
+        // Nếu là HR thì giới hạn chỉ lấy dữ liệu của nhân viên thuộc phòng ban HR đang phụ trách
         if (!admin) {
             sql.append(" AND ").append(OvertimePermissionService.hrScopeExistsSql(
                     "o.employee_id", "CONVERT(date,o.actual_start)"));
@@ -96,6 +124,7 @@ public class OvertimePayrollInputService {
             int breaks = rs.getInt(7);
             var approvedStart = rs.getObject(8, java.time.LocalDateTime.class);
             var approvedEnd = rs.getObject(9, java.time.LocalDateTime.class);
+            // Quy đổi số phút OT được công nhận theo từng ngày (đã loại phần vượt khung chưa duyệt và trừ giờ nghỉ)
             recognition.recognize(otId, actualStart, actualEnd, approvedStart, approvedEnd, breaks)
                     .forEach((day, minutes) -> {
                         if (!day.isBefore(start) && day.isBefore(end) && minutes > 0)
@@ -105,6 +134,7 @@ public class OvertimePayrollInputService {
         }, args.toArray());
         Map<Long, long[]> sums = new LinkedHashMap<>();
         Map<Long, String> codes = new LinkedHashMap<>();
+        // Cộng dồn tổng số phút OT hợp lệ theo từng nhân viên trong kỳ lương
         for (PayrollInputRow r : rows) {
             sums.computeIfAbsent(r.employeeId(), k -> new long[1])[0] += r.validMinutes();
             codes.putIfAbsent(r.employeeId(), r.employeeCode());

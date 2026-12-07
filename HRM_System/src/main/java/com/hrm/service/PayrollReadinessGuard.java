@@ -26,6 +26,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+/**
+ * Service kiểm tra điều kiện sẵn sàng trước khi tính lương hoặc chốt sổ lương (`@Service`).
+ * Rà soát toàn diện các vướng mắc nghiệp vụ (cửa sổ thời gian, đơn nghỉ phép/nghỉ việc, đơn tăng ca OT,
+ * giải trình chấm công, quyết định thưởng/phạt, công chưa xác nhận và thiếu hợp đồng lương).
+ */
 @Service
 public class PayrollReadinessGuard {
 
@@ -34,16 +39,23 @@ public class PayrollReadinessGuard {
     private final PayrollBatchRepository batchRepository;
     private final PayrollPeriodRepository periodRepository;
 
+    /** Service xác định phạm vi nhân sự mà tài khoản HR hiện tại được quyền quản lý (tùy chọn). */
     @Autowired(required = false)
     private PersonnelScopeService personnelScope;
 
     // Mở khóa cửa sổ ngày 03-05 đầu tháng kế tiếp theo mặc định để phục vụ Demo & kiểm thử mọi thời điểm
+    /** Cờ cấu hình bật/tắt ràng buộc cửa sổ ngày 03–05 khi chạy tính lương (`false` mặc định để tiện demo). */
     @Value("${hrm.payroll.enforce-calculate-window:false}")
     private boolean enforceCalculateWindow = false;
 
+    /** Cờ cấu hình bật/tắt ràng buộc cửa sổ ngày 03–05 khi chốt sổ lương (`false` mặc định để tiện demo). */
     @Value("${hrm.payroll.enforce-lock-window:false}")
     private boolean enforceLockWindow = false;
 
+    /**
+     * Constructor chính do Spring Boot tiêm phụ thuộc (`@Autowired`), dùng đồng hồ nghiệp vụ `@Qualifier("hrmBusinessClock")`
+     * cùng `JdbcTemplate` và các repository kỳ lương / đợt lương.
+     */
     @Autowired
     public PayrollReadinessGuard(
             JdbcTemplate jdbc,
@@ -56,14 +68,21 @@ public class PayrollReadinessGuard {
         this.periodRepository = periodRepository;
     }
 
+    /**
+     * Constructor rút gọn dùng trong kiểm thử (truyền `Clock` tùy chỉnh, không cần JPA repository).
+     */
     public PayrollReadinessGuard(JdbcTemplate jdbc, Clock clock) {
         this(jdbc, clock, null, null);
     }
 
+    /**
+     * Constructor rút gọn dùng múi giờ mặc định `Asia/Ho_Chi_Minh` khi chạy kiểm tra trực tiếp qua `JdbcTemplate`.
+     */
     public PayrollReadinessGuard(JdbcTemplate jdbc) {
         this(jdbc, Clock.system(ZoneId.of("Asia/Ho_Chi_Minh")), null, null);
     }
 
+    // Chức năng: Kiểm tra ngày hiện tại có nằm trong cửa sổ cho phép tính/chốt lương (từ ngày 03 đến hết ngày 05 tháng kế tiếp sau periodEnd).
     /**
      * Giữ tương thích với PayrollReadinessWiringTest và các bài test tích hợp hiện có.
      */
@@ -77,6 +96,7 @@ public class PayrollReadinessGuard {
         return !today.isBefore(windowStart) && !today.isAfter(windowEnd);
     }
 
+    // Xử lý & Kết quả: Tìm kỳ lương (hoặc đợt lương -> kỳ lương) và gọi assertReadyForLock; nếu thiếu repository sẽ fallback sang requireReadyDirectJdbc.
     /**
      * Kiểm tra điều kiện sẵn sàng theo periodId (hoặc batchId).
      * Nếu khởi tạo qua constructor 2 tham số (PayrollReadinessGuardIntegrationTest), chạy kiểm tra trực tiếp trên JdbcTemplate.
@@ -100,7 +120,14 @@ public class PayrollReadinessGuard {
         assertReadyForLock(batch, period);
     }
 
+    /**
+     * Chức năng: Kiểm tra trực tiếp điều kiện chốt lương qua `JdbcTemplate` khi không có JPA repository (dùng trong integration test).
+     * Xử lý & Kết quả: Yêu cầu transaction đang mở để khóa bi quan (`UPDLOCK`, `HOLDLOCK`) trên `payroll_periods`,
+     * kiểm tra cửa sổ ngày 03–05, đếm lịch/công chưa xác nhận, đơn giải trình công đang mở và đơn OT chưa hoàn tất;
+     * ném `ResponseStatusException` (404 hoặc 409) nếu chưa đạt.
+     */
     private void requireReadyDirectJdbc(long periodId) {
+        // Bắt buộc phải chạy trong transaction để gợi ý khóa UPDLOCK/HOLDLOCK của SQL Server có hiệu lực
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Payroll readiness requires a transaction");
         }
@@ -109,11 +136,13 @@ public class PayrollReadinessGuard {
                 (rs, n) -> new LocalDate[]{rs.getDate(1).toLocalDate(), rs.getDate(2).toLocalDate()},
                 periodId
         );
+        // Báo lỗi 404 nếu không tìm thấy kỳ lương cần kiểm tra
         if (periods.size() != 1) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy kỳ lương.");
         }
         LocalDate start = periods.get(0)[0], end = periods.get(0)[1];
         var errors = new ArrayList<String>();
+        // Kiểm tra cửa sổ thời gian ngày 03-05 tháng kế tiếp
         if (!withinClosingWindow(end, LocalDate.now(clock))) {
             errors.add("chỉ được tính/chốt lương từ ngày 3 đến hết ngày 5 tháng kế tiếp ("
                     + end.plusMonths(1).withDayOfMonth(3) + " đến " + end.plusMonths(1).withDayOfMonth(5) + ")");
@@ -137,12 +166,16 @@ public class PayrollReadinessGuard {
               AND (o.status='CHO_DUYET' OR o.status='DA_DUYET' AND
                 (o.confirmed_at IS NULL OR o.confirmed_by IS NULL OR o.actual_start IS NULL OR o.actual_end IS NULL))
             """, until, from, until, from);
+        // Nếu còn bất kỳ vướng mắc nào thì chặn thao tác tính/chốt với HTTP 409 CONFLICT
         if (!errors.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Chưa được tính/chốt lương: " + String.join("; ", errors) + ". Hoàn tất xử lý và xác nhận trước.");
         }
     }
 
+    /**
+     * Chức năng: Hàm hỗ trợ chạy câu SQL `COUNT_BIG(*)` và ghi nhận số lượng vướng mắc vào danh sách `errors` nếu > 0.
+     */
     private void countDirect(List<String> errors, String label, String sql, Object... args) {
         Long n = jdbc.queryForObject(sql, Long.class, args);
         if (n == null) {
@@ -153,6 +186,10 @@ public class PayrollReadinessGuard {
         }
     }
 
+    /**
+     * Chức năng: Xác nhận kỳ/đợt lương đã đủ điều kiện để thực hiện **tính lương**.
+     * Xử lý & Kết quả: Gọi `inspect(batch, period)`; nếu `readyForCalculate()` là `false` sẽ ném `BusinessException` (HTTP 409).
+     */
     public void assertReadyForCalculate(PayrollBatch batch, PayrollPeriod period) {
         PayrollReadinessReportDTO report = inspect(batch, period);
         if (!report.readyForCalculate()) {
@@ -160,6 +197,10 @@ public class PayrollReadinessGuard {
         }
     }
 
+    /**
+     * Chức năng: Xác nhận kỳ/đợt lương đã đủ điều kiện để **chốt sổ lương**.
+     * Xử lý & Kết quả: Gọi `inspect(batch, period)`; nếu `readyForLock()` là `false` sẽ ném `BusinessException` (HTTP 409).
+     */
     public void assertReadyForLock(PayrollBatch batch, PayrollPeriod period) {
         PayrollReadinessReportDTO report = inspect(batch, period);
         if (!report.readyForLock()) {
@@ -167,6 +208,13 @@ public class PayrollReadinessGuard {
         }
     }
 
+    /**
+     * Chức năng: Rà soát chi tiết mức độ sẵn sàng của một kỳ lương trước khi tính hoặc chốt.
+     * Đầu vào: `batch` (đợt bảng lương hiện tại, có thể `null`), `period` (kỳ lương cần kiểm tra).
+     * Xử lý & Kết quả: Lần lượt kiểm tra 7 nhóm vướng mắc qua SQL (cửa sổ thời gian, đơn nghỉ phép/việc, OT,
+     * giải trình công, quyết định lương, chấm công chưa xác nhận, thiếu hợp đồng lương), lọc theo phạm vi nhân sự
+     * của HR nếu có và trả về `PayrollReadinessReportDTO`.
+     */
     public PayrollReadinessReportDTO inspect(PayrollBatch batch, PayrollPeriod period) {
         List<PayrollBlockerItemDTO> blockers = new ArrayList<>();
         LocalDate start = period.getPeriodStart();
@@ -452,11 +500,13 @@ public class PayrollReadinessGuard {
             ));
         }, end, start, end, end, start, end, start);
 
+        // Nếu người dùng là HR có phân quyền theo phạm vi nhân sự, chỉ giữ lại các vướng mắc thuộc nhân viên được giao
         if (PersonnelScopeService.isHr() && personnelScope != null) {
             java.util.Set<Long> allowedIds = new java.util.HashSet<>(personnelScope.employees());
             blockers.removeIf(b -> b.employeeId() != null && !allowedIds.contains(b.employeeId()));
         }
 
+        // Lọc blocker riêng cho bước tính lương và bước chốt lương tùy theo cờ enforceCalculateWindow / enforceLockWindow
         List<PayrollBlockerItemDTO> calcBlockers = blockers.stream()
                 .filter(b -> enforceCalculateWindow || !"CUA_SO_THOI_GIAN".equals(b.category()))
                 .toList();
@@ -480,6 +530,9 @@ public class PayrollReadinessGuard {
         );
     }
 
+    /**
+     * Chức năng: Tổng hợp chuỗi thông báo tóm tắt các vướng mắc (tối đa 8 mục tiêu biểu) để hiển thị cho người dùng.
+     */
     private String buildDetailedSummary(PayrollPeriod period, List<PayrollBlockerItemDTO> activeBlockers) {
         if (activeBlockers == null || activeBlockers.isEmpty()) {
             return "Đủ điều kiện tính và chốt lương cho kỳ " + period.getPeriodCode() + ".";

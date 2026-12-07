@@ -2,10 +2,17 @@ package com.hrm.dto;
 
 import java.time.LocalDate;
 
+/**
+ * DTO đại diện cho thông tin tóm tắt của nhân viên khi trả dữ liệu danh sách ra API.
+ * Gom phẳng (flatten) cả thông tin cá nhân lẫn thông tin phòng ban, chức vụ hiện tại
+ * để Front-end hiển thị trực tiếp lên bảng mà không cần lồng nhiều đối tượng.
+ */
 public class EmployeeDTO {
+    // Mã phiên bản hồ sơ phục vụ kiểm soát xung đột khi cập nhật đồng thời (optimistic locking)
     private String version;
     public String getVersion() { return version; }
     public void setVersion(String value) { version = value; }
+    // Giới tính của nhân viên
     private String gender;
     public String getGender(){return gender;}
     public void setGender(String value){gender=value;}
@@ -17,6 +24,7 @@ public class EmployeeDTO {
     private LocalDate birthDate;
     private String email;
     private String phone;
+    // Ngày chính thức vào làm việc tại công ty
     private LocalDate hireDate;
     private String employmentStatus; // DANG_LAM hoặc DA_NGHI
 
@@ -24,10 +32,12 @@ public class EmployeeDTO {
     // Thiết kế phẳng (Flatten) để Front-end dễ hiển thị trên Table
     private Long currentDepartmentId;
     private String currentDepartmentName;
+    // Tên phòng ban trước đó (dùng để tham chiếu khi nhân viên vừa được điều chuyển)
     private String previousDepartmentName;
 
     public String getPreviousDepartmentName() { return previousDepartmentName; }
     public void setPreviousDepartmentName(String name) { previousDepartmentName = name; }
+    // ID và tên chức vụ hiện tại của nhân viên
     private Long currentPositionId;
     private String currentPositionName;
 

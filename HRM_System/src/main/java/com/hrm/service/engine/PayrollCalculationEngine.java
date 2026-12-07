@@ -16,6 +16,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
+/**
+ * Engine cốt lõi tính toán chi tiết từng khoản thu nhập, phụ cấp, khấu trừ, bảo hiểm và thuế TNCN cho bảng lương.
+ * Annotation {@code @Component} đăng ký class này thành một Spring Bean để các Service tính lương inject và sử dụng.
+ */
 @Component
 public class PayrollCalculationEngine {
 
@@ -27,12 +31,20 @@ public class PayrollCalculationEngine {
 
     private final SalaryComponentRepository componentRepository;
 
+    /**
+     * Chức năng: Khởi tạo engine tính lương với repository danh mục thành phần lương.
+     * Đầu vào: {@code componentRepository} để tra cứu cấu hình các khoản lương/khấu trừ trong DB.
+     * Xử lý & Kết quả: Gán dependency cho thuộc tính {@code componentRepository}.
+     */
     public PayrollCalculationEngine(SalaryComponentRepository componentRepository) {
         this.componentRepository = componentRepository;
     }
 
     /**
      * Giữ tương thích với các bài kiểm thử JUnit 3 tham số hiện có (PayrollMealExemptionTest).
+     * Chức năng: Tính các dòng lương cơ bản khi chưa có dữ liệu chấm công chi tiết theo ngày và thưởng/kỷ luật.
+     * Đầu vào: Mã chi tiết bảng lương {@code payrollDetailId}, hồ sơ lương {@code profile}, tổng hợp công {@code attendance}.
+     * Xử lý & Kết quả: Ủy quyền sang hàm đầy đủ 9 tham số với danh sách ngày rỗng và các khoản thưởng/phạt bằng 0.
      */
     public List<PayrollLine> calculatePayrollLines(
             Long payrollDetailId,
@@ -53,6 +65,9 @@ public class PayrollCalculationEngine {
 
     /**
      * Giữ tương thích với hàm 7 tham số.
+     * Chức năng: Tính các dòng lương khi đã có dữ liệu ngày công chi tiết, nghỉ không phép, thưởng và khấu trừ kỷ luật.
+     * Đầu vào: {@code payrollDetailId}, {@code profile}, {@code attendance}, danh sách {@code dailyRecords}, số ngày vắng không phép, tiền thưởng và tiền phạt kỷ luật.
+     * Xử lý & Kết quả: Ủy quyền sang hàm 9 tham số với lý do quyết định thưởng/kỷ luật để {@code null}.
      */
     public List<PayrollLine> calculatePayrollLines(
             Long payrollDetailId,
@@ -82,6 +97,10 @@ public class PayrollCalculationEngine {
      * - Nghỉ không phép: trừ nguyên ngày công theo đơn giá ngày công chuẩn.
      * - Bảo hiểm bắt buộc: 10.5% (BHXH 8%, BHYT 1.5%, BHTN 1%).
      * - Giảm trừ gia cảnh bản thân: 11.000.000 đ/tháng; miễn thuế tiền ăn giữa ca tối đa 730.000 đ/tháng; biểu thuế TNCN lũy tiến 7 bậc.
+     *
+     * Chức năng: Tổng hợp toàn bộ các dòng thu nhập (lương công, OT, phụ cấp, phụ cấp dự án, thưởng) và khấu trừ (đi trễ/về sớm, cắt cơm, nghỉ không phép, kỷ luật, BHXH/BHYT/BHTN, thuế TNCN).
+     * Đầu vào: ID chi tiết bảng lương, hồ sơ lương hợp đồng, tổng hợp công kỳ, chi tiết chấm công từng ngày, ngày vắng không phép, tiền thưởng/phạt đã duyệt và lý do kèm theo.
+     * Xử lý & Kết quả: Tính từng khoản theo quy định hiện hành, gọi {@code buildLine} tạo từng {@link PayrollLine} và trả về danh sách đầy đủ.
      */
     public List<PayrollLine> calculatePayrollLines(
             Long payrollDetailId,
@@ -115,9 +134,11 @@ public class PayrollCalculationEngine {
 
         // 1. LƯƠNG THEO NGÀY CÔNG
         BigDecimal baseWorkDays = actualWorkDays.add(paidLeaveDays).add(unexcusedDays);
+        // Chặn trần ngày công tính lương tối đa bằng số ngày công chuẩn trong kỳ
         if (baseWorkDays.compareTo(standardDays) > 0) {
             baseWorkDays = standardDays;
         }
+        // Nếu đủ công chuẩn thì lấy trọn lương cơ bản để tránh sai số làm tròn khi nhân chia
         BigDecimal workSalary = (baseWorkDays.compareTo(standardDays) == 0)
                 ? baseSalary.setScale(PayrollConstants.MONEY_DECIMAL_SCALE, PayrollConstants.DEFAULT_ROUNDING_MODE)
                 : dailyRate.multiply(baseWorkDays).setScale(PayrollConstants.MONEY_DECIMAL_SCALE, PayrollConstants.DEFAULT_ROUNDING_MODE);
@@ -141,6 +162,7 @@ public class PayrollCalculationEngine {
 
         // 2. TIỀN TĂNG CA (OT)
         BigDecimal overtimePay = BigDecimal.ZERO;
+        // Chỉ phát sinh dòng tăng ca khi tổng số giờ OT dương, nhân hệ số 150%
         if (overtimeHours.compareTo(BigDecimal.ZERO) > 0) {
             BigDecimal otMultiplier = new BigDecimal("1.5");
             overtimePay = hourlyRate.multiply(overtimeHours).multiply(otMultiplier)
@@ -174,6 +196,7 @@ public class PayrollCalculationEngine {
                 String nameLower = name.toLowerCase(Locale.ROOT);
                 String basis = item.getCalculationBasis() != null ? item.getCalculationBasis() : "THEO_KY";
 
+                // Phân loại phụ cấp ăn trưa (được miễn thuế tới 730k) và phụ cấp thâm niên
                 boolean isLunch = code.contains("AN_TRUA") || code.contains("COM_TRUA")
                         || code.contains("MEAL") || code.contains("AN_CA") || code.contains("TIEN_AN")
                         || nameLower.contains("ăn trưa") || nameLower.contains("cơm trưa")
@@ -184,6 +207,7 @@ public class PayrollCalculationEngine {
                 BigDecimal calculatedAllowance;
                 StringBuilder note = new StringBuilder(name);
 
+                // Tính phụ cấp theo ngày công thực tế hoặc giữ nguyên định mức cố định theo kỳ
                 if ("THEO_NGAY_CONG".equalsIgnoreCase(basis)) {
                     BigDecimal eligibleDays = actualWorkDays;
                     note.append(String.format(" (%s ngày công × %s đ/ngày)",
@@ -415,6 +439,7 @@ public class PayrollCalculationEngine {
                 .subtract(insuranceAmount)
                 .subtract(PayrollConstants.GIAM_TRU_BAN_THAN);
 
+        // Bỏ qua nếu thuế TNCN tính ra bằng 0
         BigDecimal pitTax = calculateProgressiveTax(taxableIncome);
         if (pitTax.compareTo(BigDecimal.ZERO) > 0) {
             lines.add(buildLine(
@@ -432,7 +457,13 @@ public class PayrollCalculationEngine {
         return lines;
     }
 
+    /**
+     * Chức năng: Tính thuế thu nhập cá nhân (TNCN) theo biểu thuế lũy tiến từng phần 7 bậc của Việt Nam.
+     * Đầu vào: {@code taxableIncome} là thu nhập tính thuế sau khi đã trừ miễn thuế ăn ca, bảo hiểm bắt buộc và giảm trừ gia cảnh.
+     * Xử lý & Kết quả: Áp dụng mức thuế suất từ 5% đến 35% theo từng bậc thu nhập và trả về số tiền thuế đã làm tròn.
+     */
     private BigDecimal calculateProgressiveTax(BigDecimal taxableIncome) {
+        // Không phải đóng thuế nếu thu nhập tính thuế âm hoặc bằng 0
         if (taxableIncome == null || taxableIncome.compareTo(BigDecimal.ZERO) <= 0) {
             return BigDecimal.ZERO;
         }
@@ -459,8 +490,14 @@ public class PayrollCalculationEngine {
     private volatile List<SalaryComponent> cachedComponents = List.of();
     private volatile long cachedComponentsAt = 0L;
 
+    /**
+     * Chức năng: Nạp danh mục thành phần lương từ bộ nhớ đệm (cache) trong vòng 60 giây để giảm tải truy vấn DB.
+     * Đầu vào: Không có.
+     * Xử lý & Kết quả: Trả về danh sách {@link SalaryComponent} từ cache nếu còn hạn, ngược lại truy vấn {@code componentRepository.findAll()} và cập nhật cache.
+     */
     private List<SalaryComponent> loadComponentsCached() {
         long now = System.currentTimeMillis();
+        // Trả ngay dữ liệu cache nếu chưa quá 60 giây
         if (now - cachedComponentsAt < 60_000L && !cachedComponents.isEmpty()) {
             return cachedComponents;
         }
@@ -470,10 +507,16 @@ public class PayrollCalculationEngine {
         return all;
     }
 
+    /**
+     * Chức năng: Tạo một dòng chi tiết bảng lương ({@link PayrollLine}) gắn với thành phần lương tương ứng trong hệ thống.
+     * Đầu vào: ID chi tiết lương, số thứ tự dòng, mã/tên khoản lương, chiều cộng/trừ ({@code ADD}/{@code DEDUCT}), số lượng, đơn giá, hệ số, thành tiền và diễn giải.
+     * Xử lý & Kết quả: Tìm {@link SalaryComponent} từ cache hoặc DB (fallback theo chiều cộng/trừ), ném {@link IllegalStateException} nếu thiếu cấu hình, rồi trả về đối tượng {@link PayrollLine}.
+     */
     private PayrollLine buildLine(
             Long payrollDetailId, int lineNo, String code, String name, String direction,
             BigDecimal quantity, BigDecimal unitRate, BigDecimal multiplier, BigDecimal amount, String explanation) {
 
+        // Ưu tiên tìm thành phần lương trong cache theo mã, fallback truy vấn DB hoặc theo chiều ADD/DEDUCT
         List<SalaryComponent> allComponents = loadComponentsCached();
         SalaryComponent comp = allComponents.stream()
                 .filter(c -> code != null && code.equalsIgnoreCase(c.getComponentCode()))

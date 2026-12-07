@@ -16,6 +16,10 @@ import org.springframework.stereotype.Component;
  * sẵn sàng trên SQL Server nếu script 005_projects_module.sql chưa được chạy thủ công.
  * Không xóa dữ liệu cũ và tự bỏ qua trên H2/test.
  */
+/**
+ * Thành phần tự động kiểm tra và khởi tạo cấu trúc bảng cho phân hệ Quản lý dự án trên SQL Server khi khởi động.
+ * Dùng @Component và @ConditionalOnProperty bật mặc định (matchIfMissing = true) để đảm bảo schema dự án luôn sẵn sàng.
+ */
 @Component
 @ConditionalOnProperty(name = "app.projects.initialize-schema", havingValue = "true", matchIfMissing = true)
 public class ProjectSchemaInitializer implements ApplicationRunner {
@@ -23,19 +27,29 @@ public class ProjectSchemaInitializer implements ApplicationRunner {
     private final DataSource dataSource;
     private final JdbcTemplate jdbc;
 
+    /**
+     * Chức năng: Khởi tạo ProjectSchemaInitializer với DataSource và JdbcTemplate được inject.
+     */
     public ProjectSchemaInitializer(DataSource dataSource, JdbcTemplate jdbc) {
         this.dataSource = dataSource;
         this.jdbc = jdbc;
     }
 
+    /**
+     * Chức năng: Chạy script SQL kiểm tra và bổ sung các bảng dự án, công việc, báo cáo tiến độ, vấn đề, chi phí và mã phụ cấp dự án.
+     * Đầu vào / Annotation: @Override từ ApplicationRunner; nhận ApplicationArguments khi ứng dụng khởi chạy.
+     * Xử lý & Kết quả: Bỏ qua nếu không phải SQL Server; nếu là SQL Server thì khóa đồng bộ và tạo bảng nếu chưa tồn tại.
+     */
     @Override
     public void run(ApplicationArguments args) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
+            // Chỉ thực thi DDL tự động trên SQL Server, tránh lỗi cú pháp T-SQL trên H2 khi chạy test
             if (!connection.getMetaData().getDatabaseProductName().equalsIgnoreCase("Microsoft SQL Server")) {
                 return;
             }
         }
         try {
+            // Khóa transaction bằng sp_getapplock và tạo bổ sung các bảng phân hệ dự án + mã PHU_CAP_DU_AN nếu thiếu
             jdbc.execute("""
                 SET XACT_ABORT ON;
                 IF DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb') RETURN;

@@ -4,11 +4,17 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * DTO trả về đầy đủ thông tin của một phiếu lương (payslip) khi nhân viên hoặc HR xem chi tiết.
+ * Kết hợp thông tin hồ sơ nhân sự, ngày công chuẩn/thực tế, số hiệu phiếu và toàn bộ các khoản thu nhập/khấu trừ.
+ */
 public class PayslipDetailDTO {
+    // Thông tin nhân sự và phòng ban/chức vụ tại thời điểm phát hành phiếu lương
     private String employeeCode;
     private String employeeName;
     private String departmentName;
     private String positionName;
+    // Số ngày công thực tế và số ngày công chuẩn trong kỳ lương
     private BigDecimal actualWorkDays;
     private BigDecimal standardWorkDays;
 
@@ -25,12 +31,15 @@ public class PayslipDetailDTO {
     public BigDecimal getStandardWorkDays() { return standardWorkDays; }
     public void setStandardWorkDays(BigDecimal standardWorkDays) { this.standardWorkDays = standardWorkDays; }
 
+    // Thông tin định danh phiếu lương, thời điểm phát hành và mã nhân viên
     private Long payslipId;
     private String payslipNumber;
     private LocalDateTime issuedAt;
     private Long employeeId;
+    // Mã kỳ lương và phiên bản đợt tính lương tương ứng
     private String periodCode;
     private Integer versionNo;
+    // Tổng thu nhập, tổng khấu trừ, lương thực nhận và danh sách chi tiết từng khoản lương
     private BigDecimal totalGross;
     private BigDecimal totalDeduction;
     private BigDecimal netSalary;

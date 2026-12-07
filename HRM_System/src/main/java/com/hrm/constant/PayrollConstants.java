@@ -5,9 +5,16 @@ import java.math.RoundingMode;
 
 /**
  * P-01: Quy tắc và hằng số chính sách tiền lương đồ án HRM
+ * Lớp tiện ích bất biến (final) lưu trữ tập trung các tỷ lệ bảo hiểm, mức giảm trừ thuế TNCN,
+ * ngày công chuẩn và quy tắc làm tròn dùng chung cho toàn bộ phân hệ tính lương.
  */
 public final class PayrollConstants {
 
+    /**
+     * Chức năng: Constructor riêng tư ngăn việc khởi tạo thể hiện của lớp hằng số.
+     * Đầu vào: Không có.
+     * Xử lý & Kết quả: Đảm bảo các hằng số chỉ được truy cập trực tiếp qua tên lớp PayrollConstants.
+     */
     private PayrollConstants() {
         // Chặn khởi tạo đối tượng
     }
