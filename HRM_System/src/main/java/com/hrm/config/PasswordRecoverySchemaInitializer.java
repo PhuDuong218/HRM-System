@@ -12,6 +12,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /** Creates only the recovery table; the rest of the HRM schema remains migration-managed. */
+/**
+ * Thành phần tự động kiểm tra và tạo bảng khôi phục mật khẩu (dbo.password_recovery) khi ứng dụng khởi động.
+ * Dùng @Component và @ConditionalOnProperty để bật mặc định (matchIfMissing = true) và tắt khi cấu hình là false.
+ */
 @Component
 @ConditionalOnProperty(name = "app.recovery.initialize-schema", havingValue = "true", matchIfMissing = true)
 public class PasswordRecoverySchemaInitializer implements ApplicationRunner {
@@ -19,19 +23,29 @@ public class PasswordRecoverySchemaInitializer implements ApplicationRunner {
     private final DataSource dataSource;
     private final JdbcTemplate jdbc;
 
+    /**
+     * Chức năng: Khởi tạo PasswordRecoverySchemaInitializer với DataSource và JdbcTemplate được inject.
+     */
     public PasswordRecoverySchemaInitializer(DataSource dataSource, JdbcTemplate jdbc) {
         this.dataSource = dataSource;
         this.jdbc = jdbc;
     }
 
+    /**
+     * Chức năng: Thực thi kiểm tra và khởi tạo bảng dbo.password_recovery ngay sau khi Spring Boot khởi chạy xong.
+     * Đầu vào / Annotation: @Override từ ApplicationRunner; nhận ApplicationArguments của ứng dụng.
+     * Xử lý & Kết quả: Bỏ qua nếu không phải SQL Server; nếu là SQL Server thì chạy script tạo bảng an toàn.
+     */
     @Override
     public void run(ApplicationArguments args) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
+            // Chỉ tự động khởi tạo schema trên SQL Server; bỏ qua các CSDL test như H2
             if (!connection.getMetaData().getDatabaseProductName().equalsIgnoreCase("Microsoft SQL Server")) {
                 log.info("Bỏ qua khởi tạo bảng khôi phục: database không phải SQL Server.");
                 return;
             }
         }
+        // Dùng sp_getapplock khóa đồng bộ ở mức transaction để tránh xung đột khi nhiều instance cùng khởi động
         jdbc.execute("""
                 SET XACT_ABORT ON;
                 IF DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb')

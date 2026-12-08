@@ -12,11 +12,21 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 /** Called while holding the employee lock, including renew -> create. */
+/**
+ * Service kiểm tra chính sách thời hạn và chuỗi hợp đồng lao động
+ * (giới hạn ngày thử việc theo nhóm, tối đa 36 tháng cho hợp đồng xác định thời hạn,
+ * và chặn ký quá 2 hợp đồng xác định thời hạn liên tiếp theo quy định).
+ * {@code @Service}: Đăng ký bean nghiệp vụ, được gọi trong khi đang giữ khóa nhân viên.
+ */
 @Service
 public class ContractTermPolicy {
     private final ContractRepository contracts;
     private final int gap;
     private final Map<ProbationGroup,Integer> probationDays;
+    /**
+     * Chức năng: Nạp cấu hình số ngày gián đoạn tối đa giữa các hợp đồng liên tiếp ({@code consecutive-gap-days})
+     * và trần số ngày thử việc theo từng {@code ProbationGroup} từ file cấu hình ứng dụng.
+     */
     public ContractTermPolicy(ContractRepository contracts,
             @Value("${hrm.contracts.consecutive-gap-days:30}") int gap,
             @Value("${hrm.contracts.probation-days.QUAN_LY_DN:180}") int manager,
@@ -28,9 +38,17 @@ public class ContractTermPolicy {
         probationDays=Map.of(ProbationGroup.QUAN_LY_DN,manager,ProbationGroup.CAO_DANG_TRO_LEN,college,
                 ProbationGroup.TRUNG_CAP_NGHIEP_VU,skilled,ProbationGroup.CONG_VIEC_KHAC,other);
     }
+    /**
+     * Chức năng: Kiểm tra toàn bộ quy tắc thời hạn và lịch sử chuỗi hợp đồng của nhân viên trước khi tạo/gia hạn.
+     * Đầu vào: {@code employeeId} (ID nhân viên), {@code type} (loại hợp đồng), {@code r} (thông tin hợp đồng dự kiến).
+     * Xử lý & Kết quả: Chặn loại {@code CTV_CAN_RA_SOAT}, kiểm tra điều kiện {@code endDate}/{@code maxMonths} (1-36 tháng),
+     * kiểm tra tối đa 1 lần thử việc và giới hạn ngày theo nhóm, sau đó ghép hợp đồng mới vào lịch sử (bỏ qua {@code DA_HUY})
+     * để chặn ký hợp đồng {@code XAC_DINH} lần thứ 3 liên tiếp trong khoảng gián đoạn cho phép.
+     */
     public void validate(Long employeeId, ContractType type, ContractCreateRequest r) {
         var kind=type.getTermKind();
         if(kind==null) throw bad("Loại hợp đồng chưa được phân loại termKind");
+        // Chặn loại CTV cần rà soát và kiểm tra điều kiện ngày kết thúc, nhóm thử việc theo từng loại thời hạn
         if(kind==ContractTermKind.CTV_CAN_RA_SOAT)
             throw conflict("Cộng tác viên cần rà soát bản chất quan hệ trước khi tạo/gia hạn; không suy ra từ tên hợp đồng");
         if(kind==ContractTermKind.KHONG_XAC_DINH && r.endDate()!=null) throw bad("KHONG_XAC_DINH yêu cầu endDate null");
@@ -44,6 +62,7 @@ public class ContractTermPolicy {
         }
         var history=new ArrayList<>(contracts.findByEmployee_EmployeeIdOrderByStartDateAscContractIdAsc(employeeId));
         history.removeIf(c -> c.getStatus() == ContractStatus.DA_HUY);
+        // Mỗi nhân viên chỉ được ký 1 hợp đồng thử việc và không vượt quá số ngày tối đa của nhóm
         if(kind==ContractTermKind.THU_VIEC) {
             if(r.probationGroup()==null) throw bad("Thử việc bắt buộc probationGroup");
             if(ChronoUnit.DAYS.between(r.startDate(),r.endDate())+1>probationDays.get(r.probationGroup())) throw bad("Thử việc vượt số ngày cấu hình của nhóm");
@@ -54,6 +73,7 @@ public class ContractTermPolicy {
         var candidate=new Contract();candidate.setContractType(type);candidate.setStartDate(r.startDate());candidate.setEndDate(r.endDate());
         history.add(candidate);history.sort(Comparator.comparing(Contract::getStartDate));
         Contract previous=null;int count=0;
+        // Duyệt lịch sử theo thứ tự thời gian để đếm chuỗi XAC_DINH liên tiếp (ngắt chuỗi khi gặp KHONG_XAC_DINH hoặc nghỉ > gap ngày)
         for(var c:history) {
             var k=c.getContractType().getTermKind();
             if(k==null) throw conflict("Lịch sử hợp đồng chưa được phân loại");
@@ -70,6 +90,12 @@ public class ContractTermPolicy {
             previous=c;
         }
     }
+    /**
+     * Chức năng: Tạo nhanh {@code BusinessException} mã {@code 400 Bad Request} khi dữ liệu thời hạn không hợp lệ.
+     */
     private BusinessException bad(String m){return new BusinessException(HttpStatus.BAD_REQUEST,m);}
+    /**
+     * Chức năng: Tạo nhanh {@code BusinessException} mã {@code 409 Conflict} khi vi phạm chính sách chuỗi hợp đồng hoặc lịch sử.
+     */
     private BusinessException conflict(String m){return new BusinessException(HttpStatus.CONFLICT,m);}
 }

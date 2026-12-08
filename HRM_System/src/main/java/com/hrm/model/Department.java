@@ -10,24 +10,33 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 // import jakarta.persistence.Version;
 
+/**
+ * Thực thể ánh xạ bảng phòng ban ({@code departments}) trong cơ cấu tổ chức của hệ thống HRM.
+ * Sử dụng {@code @Entity} và {@code @Table} để ánh xạ ORM, đồng thời kế thừa {@link BaseEntity} để lưu thông tin audit và phiên bản dữ liệu.
+ */
 @Entity
 @Table(name = "departments")
 public class Department extends BaseEntity { // Kế thừa toàn bộ cột từ BaseEntity
 
+    // Khóa chính tự tăng (IDENTITY) định danh phòng ban
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "department_id")
     private Long departmentId;
 
+    // Mã phòng ban duy nhất trong hệ thống (không trùng lặp, tối đa 50 ký tự)
     @Column(name = "department_code", unique = true, nullable = false, length = 50)
     private String departmentCode;
 
+    // Tên phòng ban
     @Column(name = "department_name", nullable = false, length = 200)
     private String departmentName;
 
+    // Mô tả chức năng, nhiệm vụ của phòng ban
     @Column(name = "description", length = 1000)
     private String description;
 
+    // Trạng thái hoạt động của phòng ban (đang hoạt động hoặc đã ngừng)
     @Column(name = "is_active", nullable = false)
     private Boolean isActive;
 

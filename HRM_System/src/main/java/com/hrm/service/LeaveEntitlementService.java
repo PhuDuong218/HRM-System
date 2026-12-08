@@ -27,6 +27,11 @@ import java.time.LocalDate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+/**
+ * Service quản lý hạn mức nghỉ phép (Leave Entitlement) của nhân viên trong hệ thống HRM.
+ * Annotation @Service đăng ký bean tầng nghiệp vụ; hỗ trợ tra cứu phân trang (tự động giới hạn theo phạm vi phòng ban nếu là HR),
+ * xem chi tiết, cấp mới và cập nhật hạn mức phép với khóa bi quan trên bản ghi nhân viên để tránh cấp trùng kỳ.
+ */
 @Service
 public class LeaveEntitlementService {
     @org.springframework.beans.factory.annotation.Autowired private PersonnelScopeService personnelScope;
@@ -36,6 +41,9 @@ public class LeaveEntitlementService {
     private final EmployeeRepository employeeRepository;
     private final LeaveTypeRepository leaveTypeRepository;
 
+    /**
+     * Khởi tạo service quản lý hạn mức nghỉ phép với các repository của hạn mức, nhân viên và loại nghỉ.
+     */
     public LeaveEntitlementService(
             LeaveEntitlementRepository entitlementRepository,
             EmployeeRepository employeeRepository,
@@ -47,6 +55,12 @@ public class LeaveEntitlementService {
     }
 
     
+/**
+ * Chức năng: Tìm kiếm và phân trang danh sách hạn mức nghỉ phép theo bộ lọc nhân viên, loại nghỉ và khoảng thời gian.
+ * Đầu vào / Annotation: {@code @Transactional(readOnly = true)}; nhận {@code employeeId}, {@code leaveTypeId}, {@code fromDate}, {@code toDate}, {@code page}, {@code size}.
+ * Xử lý & Kết quả: Kiểm tra hợp lệ phân trang và ngày lọc, sắp xếp kỳ mới nhất trước; nếu tài khoản là HR sẽ gọi
+ * {@code entitlementRepository.searchEntitlementsScoped} theo phạm vi phòng ban, ngược lại gọi {@code searchEntitlements} và trả về {@code Page<LeaveEntitlementDTO>}.
+ */
 @Transactional(readOnly = true)
 public Page<LeaveEntitlementDTO> getAllEntitlements(
         Long employeeId,
@@ -95,6 +109,11 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
 
 
     // 1. Lấy danh sách hạn mức theo nhân viên
+    /**
+     * Chức năng: Lấy toàn bộ danh sách hạn mức nghỉ phép của một nhân viên.
+     * Đầu vào / Annotation: {@code @Transactional(readOnly = true)}; nhận {@code employeeId}.
+     * Xử lý & Kết quả: Kiểm tra nhân viên tồn tại qua {@code employeeRepository.existsById}, truy vấn {@code entitlementRepository.findByEmployeeId} và chuyển sang DTO.
+     */
     @Transactional(readOnly = true)
     public List<LeaveEntitlementDTO> getByEmployeeId(Long employeeId) {
 
@@ -111,11 +130,20 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
     }
 
     // 2. Lấy chi tiết hạn mức
+    /**
+     * Chức năng: Lấy thông tin chi tiết một bản ghi hạn mức nghỉ phép theo ID.
+     * Đầu vào / Annotation: {@code @Transactional(readOnly = true)}; nhận mã hạn mức {@code id}.
+     * Xử lý & Kết quả: Gọi {@code findRequired(id)} và ánh xạ sang {@code LeaveEntitlementDTO}.
+     */
     @Transactional(readOnly = true)
     public LeaveEntitlementDTO getById(Long id) {
         return toDTO(findRequired(id));
     }
 
+    /**
+     * Chức năng: Lấy toàn bộ danh sách hạn mức nghỉ phép hiện có (không phân trang).
+     * Xử lý & Kết quả: Truy vấn {@code entitlementRepository.findAll()} và chuyển đổi sang danh sách {@code LeaveEntitlementDTO}.
+     */
     public List<LeaveEntitlementDTO> getAll() {
         return entitlementRepository.findAll()
                 .stream()
@@ -124,6 +152,12 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
     }
 
     // 3. Cấp hạn mức nghỉ mới
+    /**
+     * Chức năng: Cấp mới hạn mức nghỉ phép cho nhân viên theo loại nghỉ và kỳ hiệu lực.
+     * Đầu vào / Annotation: {@code @Transactional} đảm bảo đồng bộ khi khóa nhân viên và lưu DB; nhận {@code LeaveEntitlementRequestDTO}.
+     * Xử lý & Kết quả: Kiểm tra kỳ hợp lệ, khóa dòng nhân viên ({@code requiredLockedEmployee}), kiểm tra nhân viên đang làm việc ({@code DANG_LAM}),
+     * loại nghỉ đang hoạt động và không trùng kỳ ({@code existsOverlappingPeriod}), lưu {@code LeaveEntitlement} và trả về DTO.
+     */
     @Transactional
     public LeaveEntitlementDTO addLeaveEntitlement(
             LeaveEntitlementRequestDTO request) {
@@ -173,6 +207,12 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
     }
 
     // 4. Cập nhật hạn mức nghỉ
+    /**
+     * Chức năng: Cập nhật khoảng thời gian kỳ và số giờ phép của một bản ghi hạn mức đã tồn tại.
+     * Đầu vào / Annotation: {@code @Transactional}; nhận mã hạn mức {@code id} và dữ liệu cập nhật {@code request}.
+     * Xử lý & Kết quả: Khóa nhân viên sở hữu bản ghi, chặn thay đổi nhân viên hoặc loại nghỉ lịch sử, kiểm tra không chồng lấn với các kỳ khác cùng loại,
+     * lưu thay đổi qua {@code entitlementRepository.saveAndFlush} và trả về {@code LeaveEntitlementDTO}.
+     */
     @Transactional
     public LeaveEntitlementDTO updateLeaveEntitlement(
             Long id,
@@ -232,6 +272,10 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
     }
 
     // 5. Kiểm tra ngày bắt đầu và kết thúc
+    /**
+     * Chức năng: Xác thực ngày bắt đầu kỳ phải đứng trước ngày kết thúc kỳ.
+     * Xử lý & Kết quả: Ném BAD_REQUEST nếu {@code periodStart} không trước {@code periodEnd}.
+     */
     private void validatePeriod(LeaveEntitlementRequestDTO request) {
 
         if (!request.getPeriodStart().isBefore(request.getPeriodEnd())) {
@@ -243,6 +287,10 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
     }
 
     // 6. Tìm và khóa nhân viên
+    /**
+     * Chức năng: Tìm và khóa bản ghi nhân viên (FOR UPDATE) nhằm đồng bộ các thao tác cấp/sửa hạn mức đồng thời.
+     * Xử lý & Kết quả: Gọi {@code employeeRepository.findByIdForUpdate}; ném {@code ResourceNotFoundException} nếu không thấy.
+     */
     private Employee requiredLockedEmployee(Long employeeId) {
 
         return employeeRepository.findByIdForUpdate(employeeId)
@@ -252,6 +300,10 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
     }
 
     // 7. Kiểm tra loại nghỉ còn hoạt động
+    /**
+     * Chức năng: Lấy thông tin loại nghỉ và đảm bảo loại nghỉ đang ở trạng thái hoạt động.
+     * Xử lý & Kết quả: Truy vấn {@code leaveTypeRepository.findById}; ném {@code ResourceNotFoundException} hoặc CONFLICT nếu đã ngừng hoạt động.
+     */
     private LeaveType requiredActiveLeaveType(Long leaveTypeId) {
 
         LeaveType leaveType = leaveTypeRepository.findById(leaveTypeId)
@@ -270,6 +322,10 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
     }
 
     // 8. Tìm hạn mức theo ID
+    /**
+     * Chức năng: Tìm bản ghi hạn mức nghỉ phép theo ID, ném ngoại lệ nếu không tồn tại.
+     * Xử lý & Kết quả: Truy vấn {@code entitlementRepository.findById}; ném {@code ResourceNotFoundException} nếu không có.
+     */
     private LeaveEntitlement findRequired(Long id) {
 
         return entitlementRepository.findById(id)
@@ -279,6 +335,9 @@ public Page<LeaveEntitlementDTO> getAllEntitlements(
     }
 
     // 9. Chuyển Entity sang DTO
+    /**
+     * Chức năng: Chuyển đổi entity {@code LeaveEntitlement} sang {@code LeaveEntitlementDTO} trả về tầng Controller.
+     */
     private LeaveEntitlementDTO toDTO(LeaveEntitlement entitlement) {
 
         return new LeaveEntitlementDTO(

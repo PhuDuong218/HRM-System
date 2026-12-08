@@ -159,68 +159,600 @@
     @else if (workTrendError) { <p class="report-note" role="status">{{ workTrendError | translate }}</p> }
     @else { <div class="trend-list" >@for (month of workMonths; track month.label) { <div class="work-trend-row"><strong>{{ month.label }}</strong><span>{{ 'Đi làm: ' | translate }}{{ number(month.report.confirmedWorkDays) }} · {{ 'Vắng: ' | translate }}{{ number(month.report.confirmedAbsentDays) }} · {{ 'Nghỉ phép: ' | translate }}{{ number(month.report.approvedLeaveHours) }} {{ 'giờ' | translate }}</span><div class="trend-track"><span [style.width.%]="month.report.approvedOvertimeHours / workMax * 100"></span></div><strong>{{ number(month.report.approvedOvertimeHours) }} {{ 'giờ OT' | translate }}</strong></div> }</div> }
   } @else if (payrollReport; as report) {
-    <p class="period-label">{{ 'Kỳ báo cáo:' | translate }} {{ date(report.fromDate) }} – {{ date(report.toDate) }}</p>
-    <div class="metric-grid payroll-metrics">
-      <div class="metric"><span>{{ 'Quỹ lương trước khấu trừ' | translate }}</span><strong>{{ money(report.totals.grossPayroll) }} <em>đ</em></strong></div>
-      <div class="metric"><span>{{ 'Phụ cấp' | translate }}</span><strong>{{ money(report.totals.allowances) }} <em>đ</em></strong></div>
-      <div class="metric"><span>{{ 'Thưởng' | translate }}</span><strong>{{ money(report.totals.bonuses) }} <em>đ</em></strong></div>
-      <div class="metric"><span>{{ 'Khấu trừ' | translate }}</span><strong>{{ money(report.totals.deductions) }} <em>đ</em></strong></div>
-      <div class="metric metric-highlight"><span>{{ 'Thực nhận' | translate }}</span><strong>{{ money(report.totals.netPayroll) }} <em>đ</em></strong></div>
-    </div>
-    @if (comparisonLoading) { <p class="report-note">{{ 'Đang tải kỳ trước…' | translate }}</p> }
-    @else if (previousPayroll; as previous) { <div class="comparison-note"><span class="comparison-label">{{ 'Kỳ trước' | translate }}</span><div><strong>{{ date(previous.fromDate) }} – {{ date(previous.toDate) }}</strong><span class="comparison-details">{{ 'Trước khấu trừ' | translate }} {{ money(previous.totals.grossPayroll) }} đ · {{ 'Thực nhận' | translate }} {{ money(previous.totals.netPayroll) }} đ · {{ number(previous.batchCount) }} {{ 'bảng lương' | translate }}.</span></div></div> }
-    @else if (comparisonError) { <p class="report-note" role="status">{{ comparisonError | translate }}</p> }
-    @if (report.batches.length) {
-      <div class="payroll-view-controls" role="group" [attr.aria-label]="'Cách xem bảng tổng hợp quỹ lương' | translate">
-        <div><label for="payroll-group" class="form-label">{{ 'Xem theo' | translate }}</label><select #payrollGroup id="payroll-group" class="form-select" [value]="payrollGrouping" (change)="setPayrollGrouping(payrollGroup.value)">        <option value="components">{{ 'Khoản lương' | translate }}</option><option value="periods">{{ 'Kỳ lương' | translate }}</option></select></div>
-        <div><label for="payroll-columns" class="form-label">{{ 'Cột thời gian' | translate }}</label><select #payrollPeriod id="payroll-columns" class="form-select" [value]="payrollGranularity" (change)="setPayrollGranularity(payrollPeriod.value)">        <option value="month">{{ 'Tháng bắt đầu kỳ' | translate }}</option><option value="quarter">{{ 'Quý bắt đầu kỳ' | translate }}</option><option value="year">{{ 'Năm bắt đầu kỳ' | translate }}</option></select></div>
-        @if (payrollGrouping === 'periods') { <div><label for="payroll-metric" class="form-label">{{ 'Chỉ tiêu' | translate }}</label><select #payrollAmount id="payroll-metric" class="form-select" [value]="payrollMetric" (change)="setPayrollMetric(payrollAmount.value)">@for (option of payrollMetricOptions; track option.key) {         <option [value]="option.key">{{ option.label | translate }}</option> }</select></div> }
+    <!-- 1. THANH CHỌN NHANH NĂM / QUÝ / THÁNG THÂN THIỆN VỚI NGƯỜI DÙNG -->
+    <div class="payroll-quick-bar">
+      <div class="quick-bar-group">
+        <span class="quick-bar-label">📅 Chọn nhanh kỳ báo cáo:</span>
+        <select #quickYearSelect class="form-select form-select-sm quick-year-select" [value]="payrollQuickYear" (change)="applyPayrollPreset(payrollQuickPreset || 'YEAR', +quickYearSelect.value)" aria-label="Chọn năm báo cáo">
+          @for (yr of availableReportYears; track yr) {
+            <option [value]="yr">Năm {{ yr }}</option>
+          }
+        </select>
+        <div class="quick-pill-row" role="group" aria-label="Chọn nhanh quý hoặc năm">
+          <button type="button" class="quick-pill" [class.active]="payrollQuickPreset === 'YEAR'" (click)="applyPayrollPreset('YEAR')">Cả năm {{ payrollQuickYear }}</button>
+          <button type="button" class="quick-pill" [class.active]="payrollQuickPreset === 'Q1'" (click)="applyPayrollPreset('Q1')">Quý 1 (T1–T3)</button>
+          <button type="button" class="quick-pill" [class.active]="payrollQuickPreset === 'Q2'" (click)="applyPayrollPreset('Q2')">Quý 2 (T4–T6)</button>
+          <button type="button" class="quick-pill" [class.active]="payrollQuickPreset === 'Q3'" (click)="applyPayrollPreset('Q3')">Quý 3 (T7–T9)</button>
+          <button type="button" class="quick-pill" [class.active]="payrollQuickPreset === 'Q4'" (click)="applyPayrollPreset('Q4')">Quý 4 (T10–T12)</button>
+          <button type="button" class="quick-pill" [class.active]="payrollQuickPreset === 'H1'" (click)="applyPayrollPreset('H1')">6T đầu năm</button>
+          <button type="button" class="quick-pill" [class.active]="payrollQuickPreset === 'H2'" (click)="applyPayrollPreset('H2')">6T cuối năm</button>
+        </div>
+        <select #quickMonthSelect class="form-select form-select-sm quick-month-select" (change)="quickMonthSelect.value && applyPayrollPreset(quickMonthSelect.value)" aria-label="Chọn tháng cụ thể">
+          <option value="">Chọn tháng cụ thể…</option>
+          <option value="M1">Tháng 01/{{ payrollQuickYear }}</option>
+          <option value="M2">Tháng 02/{{ payrollQuickYear }}</option>
+          <option value="M3">Tháng 03/{{ payrollQuickYear }}</option>
+          <option value="M4">Tháng 04/{{ payrollQuickYear }}</option>
+          <option value="M5">Tháng 05/{{ payrollQuickYear }}</option>
+          <option value="M6">Tháng 06/{{ payrollQuickYear }}</option>
+          <option value="M7">Tháng 07/{{ payrollQuickYear }}</option>
+          <option value="M8">Tháng 08/{{ payrollQuickYear }}</option>
+          <option value="M9">Tháng 09/{{ payrollQuickYear }}</option>
+          <option value="M10">Tháng 10/{{ payrollQuickYear }}</option>
+          <option value="M11">Tháng 11/{{ payrollQuickYear }}</option>
+          <option value="M12">Tháng 12/{{ payrollQuickYear }}</option>
+        </select>
       </div>
-      <div class="batch-heading"><h3>{{ 'Bảng tổng hợp ' | translate }}{{ payrollGrouping === 'components' ? ('các khoản lương' | translate) : (payrollMetricLabel | translate) }}</h3><span class="muted small">{{ 'Đơn vị: đồng' | translate }}</span></div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3 mb-2">
+      <p class="period-label my-0">{{ 'Kỳ báo cáo:' | translate }} <strong>{{ date(report.fromDate) }} – {{ date(report.toDate) }}</strong> · {{ number(report.batchCount) }} đợt lương đã chốt ({{ number(report.payrollRecordCount) }} lượt nhân sự)</p>
+      @if (payrollAvgNetPerEmployee > 0) {
+        <span class="badge text-bg-light border text-primary fw-semibold px-3 py-2">
+          💡 Bình quân thực nhận: {{ cleanMoney(payrollAvgNetPerEmployee) }} đ / lượt nhân sự
+        </span>
+      }
+    </div>
+
+    <!-- 2. GIỮ NGUYÊN 5 Ô SỐ KPI TỔNG QUAN -->
+    <div class="metric-grid payroll-metrics">
+      <div class="metric">
+        <span>{{ 'Quỹ lương trước khấu trừ' | translate }}</span>
+        <strong>{{ cleanMoney(report.totals.grossPayroll) }} <em>đ</em></strong>
+        <small>Tổng thu nhập Gross toàn kỳ</small>
+      </div>
+      <div class="metric">
+        <span>{{ 'Phụ cấp' | translate }}</span>
+        <strong>{{ cleanMoney(report.totals.allowances) }} <em>đ</em></strong>
+        <small>Phụ cấp thâm niên, ăn trưa, điện thoại…</small>
+      </div>
+      <div class="metric">
+        <span>{{ 'Thưởng' | translate }}</span>
+        <strong>{{ cleanMoney(report.totals.bonuses) }} <em>đ</em></strong>
+        <small>Khen thưởng theo quyết định</small>
+      </div>
+      <div class="metric">
+        <span>{{ 'Khấu trừ' | translate }}</span>
+        <strong>{{ cleanMoney(report.totals.deductions) }} <em>đ</em></strong>
+        <small>BHXH, BHYT, BHTN, Thuế &amp; Phạt</small>
+      </div>
+      <div class="metric metric-highlight">
+        <span>{{ 'Thực nhận' | translate }}</span>
+        <strong>{{ cleanMoney(report.totals.netPayroll) }} <em>đ</em></strong>
+        <small>Tổng thực lĩnh chuyển khoản (Net)</small>
+      </div>
+    </div>
+
+    @if (comparisonLoading) { <p class="report-note">{{ 'Đang tải kỳ trước…' | translate }}</p> }
+    @else if (previousPayroll; as previous) {
+      <div class="comparison-note">
+        <span class="comparison-label">{{ 'Kỳ trước' | translate }}</span>
+        <div>
+          <strong>{{ date(previous.fromDate) }} – {{ date(previous.toDate) }}</strong>
+          <span class="comparison-details">{{ 'Trước khấu trừ' | translate }} {{ cleanMoney(previous.totals.grossPayroll) }} đ · {{ 'Phụ cấp' | translate }} {{ cleanMoney(previous.totals.allowances) }} đ · {{ 'Thực nhận' | translate }} {{ cleanMoney(previous.totals.netPayroll) }} đ · {{ number(previous.batchCount) }} {{ 'bảng lương' | translate }}.</span>
+        </div>
+      </div>
+    }
+    @else if (comparisonError) { <p class="report-note" role="status">{{ comparisonError | translate }}</p> }
+
+    @if (report.batches.length) {
+      <!-- 3. HỆ THỐNG BIỂU ĐỒ TRỰC QUAN (BIỂU ĐỒ CỘT THEO KỲ/QUÝ & BIỂU ĐỒ CƠ CẤU QUỸ LƯƠNG) -->
+      <div class="payroll-charts-grid">
+        <!-- BIỂU ĐỒ TRÁI: BIỂU ĐỒ CỘT SO SÁNH QUỸ LƯƠNG THEO THÁNG HOẶC THEO QUÝ (3 THÁNG = 1 QUÝ) -->
+        <article class="payroll-chart-card">
+          <div class="payroll-chart-header">
+            <div>
+              <h3>{{ payrollChartMode === 'quarter' ? '📊 Biểu đồ tổng hợp Quỹ lương theo Quý' : '📊 Biểu đồ so sánh Quỹ lương theo Tháng' }}</h3>
+              <p>
+                @if (payrollChartMode === 'quarter') {
+                  Bấm vào cột Quý bất kỳ để lọc các kỳ lương thuộc quý đó và xem <strong>Subform chi tiết nhân viên</strong>.
+                } @else {
+                  Bấm trực tiếp vào cột của kỳ lương bất kỳ để mở <strong>Subform bảng lương nhân viên</strong> bên dưới.
+                }
+              </p>
+            </div>
+            <div class="payroll-chart-actions">
+              <div class="payroll-chart-switch" role="group" aria-label="Chọn kiểu gom biểu đồ quỹ lương">
+                <button type="button" [class.active]="payrollChartMode === 'month'" [attr.aria-pressed]="payrollChartMode === 'month'" (click)="setPayrollChartMode('month')">Theo tháng</button>
+                <button type="button" [class.active]="payrollChartMode === 'quarter'" [attr.aria-pressed]="payrollChartMode === 'quarter'" (click)="setPayrollChartMode('quarter')">Theo quý</button>
+              </div>
+              <div class="payroll-chart-legend-inline">
+                <span><i style="background:#1d4ed8"></i>Trước khấu trừ (Gross)</span>
+                <span><i style="background:#07558e"></i>Thực nhận (Net)</span>
+                <span><i style="background:#0284c7"></i>Phụ cấp</span>
+                <span><i style="background:#d97706"></i>Khấu trừ</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="payroll-bar-chart" [class.is-month-grid]="payrollChartMode === 'month' && payrollChartBars.length > 6">
+            @if (payrollChartMode === 'quarter') {
+              @for (qBar of payrollQuarterChartBars; track qBar.key) {
+                <button
+                  type="button"
+                  class="payroll-bar-group"
+                  [class.is-empty]="!qBar.batches.length"
+                  [class.is-active]="payrollSelection?.rowKey === 'chart-quarter' && payrollSelection?.columnKey === qBar.key"
+                  [disabled]="!qBar.batches.length"
+                  (click)="selectPayrollQuarterBar(qBar)"
+                  [title]="qBar.batches.length ? (qBar.label + ' (' + qBar.periodCodes.join(', ') + ') — Gross: ' + cleanMoney(qBar.gross) + ' đ | Net: ' + cleanMoney(qBar.net) + ' đ | Phụ cấp: ' + cleanMoney(qBar.allowances) + ' đ | Khấu trừ: ' + cleanMoney(qBar.deductions) + ' đ') : (qBar.label + ': Chưa có dữ liệu bảng lương đã chốt')">
+                  <div class="payroll-bar-amount-top" [class.text-muted]="!qBar.batches.length">
+                    {{ qBar.batches.length ? (cleanMoney(qBar.net) + ' đ') : '0 đ' }}
+                  </div>
+                  <div class="payroll-bars-Stage">
+                    @if (qBar.grossHeight > 0) {
+                      <div class="p-bar p-bar-gross" [style.height.%]="qBar.grossHeight" [title]="'Tổng trước khấu trừ ' + qBar.label + ': ' + cleanMoney(qBar.gross) + ' đ'"></div>
+                    }
+                    @if (qBar.netHeight > 0) {
+                      <div class="p-bar p-bar-net" [style.height.%]="qBar.netHeight" [title]="'Tổng thực nhận ' + qBar.label + ': ' + cleanMoney(qBar.net) + ' đ'"></div>
+                    }
+                    @if (qBar.allowHeight > 0) {
+                      <div class="p-bar p-bar-allow" [style.height.%]="qBar.allowHeight" [title]="'Tổng phụ cấp ' + qBar.label + ': ' + cleanMoney(qBar.allowances) + ' đ'"></div>
+                    }
+                    @if (qBar.deductHeight > 0) {
+                      <div class="p-bar p-bar-deduct" [style.height.%]="qBar.deductHeight" [title]="'Tổng khấu trừ ' + qBar.label + ': ' + cleanMoney(qBar.deductions) + ' đ'"></div>
+                    }
+                  </div>
+                  <strong class="payroll-bar-label">{{ qBar.label }}</strong>
+                  <small class="payroll-bar-sub">{{ qBar.subLabel }}</small>
+                </button>
+              }
+            } @else {
+              @for (bar of payrollChartBars; track bar.key) {
+                <button
+                  type="button"
+                  class="payroll-bar-group"
+                  [class.is-empty]="!bar.batch"
+                  [class.is-active]="!!bar.batch && activePayrollBatch?.batchId === bar.batch.batchId"
+                  [disabled]="!bar.batch"
+                  (click)="bar.batch && loadPayrollEmployees(bar.batch, 0, true)"
+                  [title]="bar.batch ? ('Kỳ ' + bar.periodCode + ' (' + bar.label + ') — Gross: ' + cleanMoney(bar.gross) + ' đ | Net: ' + cleanMoney(bar.net) + ' đ | Phụ cấp: ' + cleanMoney(bar.allowances) + ' đ | Khấu trừ: ' + cleanMoney(bar.deductions) + ' đ') : (bar.label + ': Chưa có bảng lương đã chốt')">
+                  <div class="payroll-bar-amount-top" [class.text-muted]="!bar.batch">
+                    {{ bar.batch ? (cleanMoney(bar.net) + ' đ') : '0 đ' }}
+                  </div>
+                  <div class="payroll-bars-Stage">
+                    @if (bar.grossHeight > 0) {
+                      <div class="p-bar p-bar-gross" [style.height.%]="bar.grossHeight" [title]="'Trước khấu trừ: ' + cleanMoney(bar.gross) + ' đ'"></div>
+                    }
+                    @if (bar.netHeight > 0) {
+                      <div class="p-bar p-bar-net" [style.height.%]="bar.netHeight" [title]="'Thực nhận: ' + cleanMoney(bar.net) + ' đ'"></div>
+                    }
+                    @if (bar.allowHeight > 0) {
+                      <div class="p-bar p-bar-allow" [style.height.%]="bar.allowHeight" [title]="'Phụ cấp: ' + cleanMoney(bar.allowances) + ' đ'"></div>
+                    }
+                    @if (bar.deductHeight > 0) {
+                      <div class="p-bar p-bar-deduct" [style.height.%]="bar.deductHeight" [title]="'Khấu trừ: ' + cleanMoney(bar.deductions) + ' đ'"></div>
+                    }
+                  </div>
+                  <strong class="payroll-bar-label">{{ bar.label }}</strong>
+                  <small class="payroll-bar-sub">{{ bar.subLabel }}</small>
+                </button>
+              }
+            }
+          </div>
+        </article>
+
+        <!-- BIỂU ĐỒ PHẢI: BIỂU ĐỒ TRÒN DONUT & THANH TỶ TRỌNG CƠ CẤU QUỸ LƯƠNG -->
+        <article class="payroll-chart-card">
+          <div class="payroll-chart-header">
+            <div>
+              <h3>🍩 Cơ cấu &amp; Tỷ trọng Quỹ lương</h3>
+              <p>Phân bổ Lương công, Phụ cấp, Thưởng, Khấu trừ và Thực nhận trên Tổng quỹ lương.</p>
+            </div>
+          </div>
+
+          <div class="payroll-structure-body">
+            <div class="payroll-mini-donut" [style.background]="payrollDonutGradient">
+              <div class="payroll-mini-donut-hole">
+                <small>Tổng Gross</small>
+                <strong>{{ cleanMoney(report.totals.grossPayroll) }} đ</strong>
+              </div>
+            </div>
+
+            <div class="payroll-structure-bars">
+              @for (item of payrollStructureItems; track item.key) {
+                <div class="structure-row">
+                  <div class="structure-row-head">
+                    <span class="structure-name"><i [style.background]="item.color"></i>{{ item.label }}</span>
+                    <strong>{{ cleanMoney(item.amount) }} đ <small>({{ item.percent }}%)</small></strong>
+                  </div>
+                  <div class="structure-track">
+                    <span [style.width.%]="item.percent" [style.background]="item.color"></span>
+                  </div>
+                </div>
+              }
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- 4. BỘ ĐIỀU KHIỂN "XEM THEO" ĐA DẠNG & THÂN THIỆN -->
+      <div class="payroll-control-panel" role="group" [attr.aria-label]="'Cách xem bảng tổng hợp quỹ lương' | translate">
+        <div class="control-row-top">
+          <div class="control-item-wide">
+            <label for="payroll-group" class="form-label fw-bold">{{ 'Xem theo (Chiều phân tích)' | translate }}</label>
+            <select #payrollGroup id="payroll-group" class="form-select" [value]="payrollGrouping" (change)="setPayrollGrouping(payrollGroup.value)">
+              @for (opt of payrollGroupingOptions; track opt.key) {
+                <option [value]="opt.key">{{ opt.label }}</option>
+              }
+            </select>
+          </div>
+          <div>
+            <label for="payroll-columns" class="form-label fw-bold">{{ 'Cột thời gian' | translate }}</label>
+            <select #payrollPeriod id="payroll-columns" class="form-select" [value]="payrollGranularity" (change)="setPayrollGranularity(payrollPeriod.value)">
+              <option value="month">{{ 'Tháng bắt đầu kỳ (MM/YYYY)' | translate }}</option>
+              <option value="quarter">{{ 'Quý bắt đầu kỳ (Quý 1 – Quý 4)' | translate }}</option>
+              <option value="half">{{ 'Nửa năm (6T đầu / 6T cuối năm)' | translate }}</option>
+              <option value="year">{{ 'Năm bắt đầu kỳ (YYYY)' | translate }}</option>
+            </select>
+          </div>
+          <div>
+            <label for="payroll-metric" class="form-label fw-bold">{{ 'Chỉ tiêu trọng tâm' | translate }}</label>
+            <select #payrollAmount id="payroll-metric" class="form-select" [value]="payrollMetric" (change)="setPayrollMetric(payrollAmount.value)">
+              @for (option of payrollMetricOptions; track option.key) {
+                <option [value]="option.key">{{ option.label | translate }}</option>
+              }
+            </select>
+          </div>
+        </div>
+
+        <div class="control-row-bottom">
+          <span class="small fw-semibold text-muted">Lọc nhanh theo Quý trong báo cáo:</span>
+          <div class="quick-pill-row">
+            <button type="button" class="quick-pill" [class.active]="payrollQuarterFilter === 'all'" (click)="setPayrollQuarterFilter('all')">Tất cả các quý ({{ report.batches.length }} kỳ)</button>
+            <button type="button" class="quick-pill" [class.active]="payrollQuarterFilter === '1'" (click)="setPayrollQuarterFilter('1')">Quý 1 (Tháng 1–3)</button>
+            <button type="button" class="quick-pill" [class.active]="payrollQuarterFilter === '2'" (click)="setPayrollQuarterFilter('2')">Quý 2 (Tháng 4–6)</button>
+            <button type="button" class="quick-pill" [class.active]="payrollQuarterFilter === '3'" (click)="setPayrollQuarterFilter('3')">Quý 3 (Tháng 7–9)</button>
+            <button type="button" class="quick-pill" [class.active]="payrollQuarterFilter === '4'" (click)="setPayrollQuarterFilter('4')">Quý 4 (Tháng 10–12)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4A. BẢNG CHUYÊN ĐỀ KHI CHỌN XEM THEO QUÝ / TỶ TRỌNG / BÌNH QUÂN -->
+      @if (payrollGrouping === 'quarters' && payrollQuarterSummaryRows.length) {
+        <div class="batch-heading">
+          <div>
+            <h3>📅 Bảng tổng hợp Quỹ lương theo từng Quý</h3>
+            <p class="payroll-selection">Bấm vào dòng Quý bất kỳ để lọc danh sách kỳ lương và mở chi tiết bên dưới.</p>
+          </div>
+          <span class="muted small">Đơn vị: đồng</span>
+        </div>
+        <div class="table-responsive mb-3">
+          <table class="table table-hover payroll-matrix align-middle">
+            <thead>
+              <tr>
+                <th>Quý</th>
+                <th>Các tháng hiện có</th>
+                <th class="text-end">Số lượt NS</th>
+                <th class="text-end">Trước khấu trừ (Gross)</th>
+                <th class="text-end">Phụ cấp</th>
+                <th class="text-end">Thưởng</th>
+                <th class="text-end">Khấu trừ</th>
+                <th class="text-end">Thực nhận (Net)</th>
+                <th class="text-end">Tỷ trọng</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (qRow of payrollQuarterSummaryRows; track qRow.quarter) {
+                <tr style="cursor:pointer" [class.table-active]="payrollQuarterFilter === '' + qRow.quarter" (click)="setPayrollQuarterFilter(payrollQuarterFilter === '' + qRow.quarter ? 'all' : ('' + qRow.quarter) === '1' ? '1' : ('' + qRow.quarter) === '2' ? '2' : ('' + qRow.quarter) === '3' ? '3' : '4')">
+                  <th scope="row" class="text-primary">{{ qRow.label }}</th>
+                  <td>
+                    @for (code of qRow.periodCodes; track code) {
+                      <span class="badge text-bg-light border me-1">{{ code }}</span>
+                    }
+                  </td>
+                  <td class="text-end">{{ number(qRow.employeeCount) }}</td>
+                  <td class="text-end amount">{{ cleanMoney(qRow.gross) }}</td>
+                  <td class="text-end amount text-info fw-semibold">+{{ cleanMoney(qRow.allowances) }}</td>
+                  <td class="text-end amount">{{ cleanMoney(qRow.bonuses) }}</td>
+                  <td class="text-end amount text-danger">-{{ cleanMoney(qRow.deductions) }}</td>
+                  <td class="text-end amount fw-bold text-primary">{{ cleanMoney(qRow.net) }}</td>
+                  <td class="text-end"><strong>{{ qRow.sharePct }}%</strong></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+
+      @if (payrollGrouping === 'averages') {
+        <div class="batch-heading">
+          <div>
+            <h3>👤 Bảng phân tích Bình quân Thu nhập &amp; Phụ cấp trên mỗi Nhân sự theo Kỳ</h3>
+          </div>
+          <span class="muted small">Đơn vị: đồng / nhân sự</span>
+        </div>
+        <div class="table-responsive mb-3">
+          <table class="table table-hover payroll-matrix align-middle">
+            <thead>
+              <tr>
+                <th>Kỳ lương</th>
+                <th class="text-end">Số nhân sự</th>
+                <th class="text-end">BQ Trước khấu trừ / NV</th>
+                <th class="text-end">BQ Phụ cấp / NV</th>
+                <th class="text-end">BQ Khấu trừ / NV</th>
+                <th class="text-end">BQ Thực nhận (Net) / NV</th>
+                <th class="text-center">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (b of payrollDetailBatches; track b.batchId) {
+                @let empCnt = b.employeeCount || 1;
+                <tr>
+                  <th scope="row">{{ b.periodCode }} (v{{ b.versionNo }})</th>
+                  <td class="text-end">{{ number(b.employeeCount) }} NV</td>
+                  <td class="text-end amount">{{ cleanMoney(+b.totals.grossPayroll / empCnt) }} đ</td>
+                  <td class="text-end amount text-info fw-semibold">+{{ cleanMoney(+b.totals.allowances / empCnt) }} đ</td>
+                  <td class="text-end amount text-danger">-{{ cleanMoney(+b.totals.deductions / empCnt) }} đ</td>
+                  <td class="text-end amount fw-bold text-primary">{{ cleanMoney(+b.totals.netPayroll / empCnt) }} đ</td>
+                  <td class="text-center">
+                    <button type="button" class="btn btn-sm btn-outline-primary" (click)="loadPayrollEmployees(b)">📊 Xem DS nhân viên</button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+
+      <!-- 4B. BẢNG MA TRẬN TỔNG HỢP QUỸ LƯƠNG -->
+      <div class="batch-heading">
+        <div>
+          <h3>{{ 'Bảng tổng hợp ' | translate }}{{ payrollGrouping === 'periods' ? (payrollMetricLabel | translate) : ('các khoản lương' | translate) }}</h3>
+          <p class="payroll-selection">Bấm vào con số ở bất kỳ ô nào để lọc danh sách kỳ lương tương ứng ở bảng chi tiết bên dưới.</p>
+        </div>
+        <span class="muted small">{{ 'Đơn vị: đồng' | translate }}</span>
+      </div>
       <div class="table-responsive"><table class="table payroll-matrix align-middle"><caption class="visually-hidden">{{ 'Tổng hợp quỹ lương theo thời điểm bắt đầu kỳ' | translate }}</caption>
-        <thead><tr><th scope="col">{{ (payrollGrouping === 'components' ? 'Khoản lương' : 'Kỳ lương') | translate }}</th>@for (column of payrollColumns; track column.key) { <th scope="col" class="text-end">{{ column.label }}</th> }<th scope="col" class="text-end">{{ 'Tổng cộng' | translate }}</th></tr></thead>
-        <tbody>@for (row of payrollRows; track row.key) { <tr><th scope="row">{{ row.label }}</th>@for (cell of row.cells; track $index; let i = $index) { <td class="text-end">@if (cell.value !== null) { <button type="button" class="payroll-cell" [class.selected]="payrollSelection?.rowKey === row.key && payrollSelection?.columnKey === payrollColumns[i].key" [attr.aria-label]="'Xem chi tiết ' + row.label + ', ' + payrollColumns[i].label + ': ' + money(cell.value) + ' đồng'" aria-controls="payroll-batch-details" (click)="selectPayrollCell(row, payrollColumns[i], cell)">{{ money(cell.value) }}</button> } @else { <span class="muted" aria-label="Không có kỳ lương ở cột này">—</span> }</td> }<td class="text-end amount payroll-row-total">{{ money(row.total) }}</td></tr> }</tbody>
-        @if (payrollGrouping === 'periods') { <tfoot><tr><th scope="row">{{ 'Tổng cộng' | translate }}</th>@for (total of payrollColumnTotals; track $index) { <td class="text-end amount">{{ money(total) }}</td> }<td class="text-end amount">{{ money(payrollMatrixTotal) }}</td></tr></tfoot> }
+        <thead><tr><th scope="col">{{ (payrollGrouping === 'periods' ? 'Kỳ lương' : 'Khoản lương') | translate }}</th>@for (column of payrollColumns; track column.key) { <th scope="col" class="text-end">{{ column.label }}</th> }<th scope="col" class="text-end">{{ 'Tổng cộng' | translate }}</th></tr></thead>
+        <tbody>@for (row of payrollRows; track row.key) { <tr><th scope="row">{{ row.label }}</th>@for (cell of row.cells; track $index; let i = $index) { <td class="text-end">@if (cell.value !== null) { <button type="button" class="payroll-cell-btn" [class.selected]="payrollSelection?.rowKey === row.key && payrollSelection?.columnKey === payrollColumns[i].key" [attr.aria-label]="'Xem chi tiết ' + row.label + ', ' + payrollColumns[i].label + ': ' + cleanMoney(cell.value) + ' đồng'" aria-controls="payroll-batch-details" (click)="selectPayrollCell(row, payrollColumns[i], cell)">{{ cleanMoney(cell.value) }}</button> } @else { <span class="muted" aria-label="Không có kỳ lương ở cột này">—</span> }</td> }<td class="text-end amount payroll-row-total">{{ cleanMoney(row.total) }}</td></tr> }</tbody>
+        @if (payrollGrouping === 'periods') { <tfoot><tr><th scope="row">{{ 'Tổng cộng' | translate }}</th>@for (total of payrollColumnTotals; track $index) { <td class="text-end amount">{{ cleanMoney(total) }}</td> }<td class="text-end amount">{{ cleanMoney(payrollMatrixTotal) }}</td></tr></tfoot> }
       </table></div>
     }
-    <section id="payroll-batch-details" [attr.aria-label]="'Chi tiết các kỳ lương' | translate">
-    <div class="batch-heading"><div><h3>{{ 'Chi tiết theo kỳ lương' | translate }}</h3>@if (payrollSelection; as selection) { <p class="payroll-selection" aria-live="polite">{{ selection.label }}</p> }</div><div class="detail-switch">@if (payrollSelection) { <button type="button" class="btn btn-outline-primary btn-sm" (click)="payrollSelection = null">{{ 'Xem tất cả kỳ' | translate }}</button> }<span class="muted small">{{ number(payrollDetailBatches.length) }} {{ 'bảng lương' | translate }} @if (!payrollSelection) { · {{ number(report.payrollRecordCount) }} {{ 'bản ghi lương' | translate }} }</span></div></div>
-    @if (!report.batches.length) { <div class="empty-batches">{{ 'Không có bảng lương đã chốt trong khoảng đã chọn.' | translate }}</div> }
-    @else {
-      <div class="table-responsive"><table class="table align-middle mb-0"><caption class="visually-hidden">{{ 'Báo cáo lương theo kỳ' | translate }}</caption><thead><tr><th scope="col">{{ 'Kỳ lương' | translate }}</th><th scope="col">{{ 'Bắt đầu' | translate }}</th><th scope="col">{{ 'Kết thúc kỳ' | translate }}</th><th scope="col">{{ 'Phiên bản' | translate }}</th><th scope="col" class="text-end">{{ 'Nhân viên' | translate }}</th><th scope="col" class="text-end">{{ 'Trước khấu trừ' | translate }}</th><th scope="col" class="text-end">{{ 'Phụ cấp' | translate }}</th><th scope="col" class="text-end">{{ 'Thưởng' | translate }}</th><th scope="col" class="text-end">{{ 'Khấu trừ' | translate }}</th><th scope="col" class="text-end">{{ 'Thực nhận' | translate }}</th></tr></thead><tbody>
-        @for (batch of payrollDetailBatches; track batch.batchId) { <tr [class.table-active]="activePayrollBatch?.batchId === batch.batchId"><td class="batch-code"><button type="button" class="payroll-cell" [attr.aria-label]="'Xem nhân viên của kỳ ' + batch.periodCode + ', phiên bản ' + batch.versionNo" aria-controls="payroll-employee-details" (click)="loadPayrollEmployees(batch)">{{ batch.periodCode }}</button></td><td>{{ date(batch.periodStart) }}</td><td>{{ date(batch.periodEnd) }}</td><td>{{ batch.versionNo }}</td><td class="text-end">{{ number(batch.employeeCount) }}</td><td class="text-end amount">{{ money(batch.totals.grossPayroll) }}</td><td class="text-end amount">{{ money(batch.totals.allowances) }}</td><td class="text-end amount">{{ money(batch.totals.bonuses) }}</td><td class="text-end amount">{{ money(batch.totals.deductions) }}</td><td class="text-end amount">{{ money(batch.totals.netPayroll) }}</td></tr> }
-      </tbody></table></div>
-    }
-    </section>
-    @if (activePayrollBatch; as batch) {
-      <section id="payroll-employee-details" class="report-detail" [attr.aria-label]="'Lương từng nhân viên' | translate" [attr.aria-busy]="payrollEmployeeLoading">
-        <div class="batch-heading"><div><h3>{{ batch.periodCode }} · {{ 'Phiên bản' | translate }} {{ batch.versionNo }} · {{ 'Đã chốt' | translate }}</h3><p class="payroll-selection">{{ date(batch.periodStart) }} – {{ date(batch.periodEnd) }}</p></div><button type="button" class="btn btn-outline-secondary btn-sm" (click)="closePayrollEmployees()">{{ 'Đóng chi tiết' | translate }}</button></div>
-        @if (payrollEmployeeLoading) { <p class="report-note" role="status">{{ 'Đang tải lương nhân viên…' | translate }}</p> }
-        @else if (payrollEmployeeError) { <div class="alert alert-warning" role="alert">{{ payrollEmployeeError | translate }} <button type="button" class="btn btn-sm btn-outline-primary ms-2" (click)="loadPayrollEmployees(batch, payrollEmployeePage)">{{ 'Thử lại' | translate }}</button></div> }
-        @else if (payrollEmployees; as result) {
-          @if (!result.items.length) { <p class="report-note">{{ 'Không có bản ghi lương trong phạm vi đã chọn.' | translate }}</p> }
-          @else {
-            <div class="table-responsive"><table class="table align-middle"><caption class="visually-hidden">{{ 'Lương nhân viên của' | translate }} {{ batch.periodCode }}, {{ 'phiên bản' | translate }} {{ batch.versionNo }}</caption><thead><tr><th>{{ 'Mã nhân viên' | translate }}</th><th>{{ 'Họ tên' | translate }}</th><th class="text-end">{{ 'Trước khấu trừ' | translate }}</th><th class="text-end">{{ 'Phụ cấp' | translate }}</th><th class="text-end">{{ 'Thưởng' | translate }}</th><th class="text-end">{{ 'Khấu trừ' | translate }}</th><th class="text-end">{{ 'Thực nhận' | translate }}</th><th>{{ 'Chi tiết' | translate }}</th></tr></thead><tbody>
-              @for (item of result.items; track item.payrollDetailId) { <tr [class.table-active]="activePayrollEmployee?.payrollDetailId === item.payrollDetailId"><td>{{ item.employeeCode }}</td><td>{{ item.employeeName }}</td><td class="text-end amount">{{ money(item.totals.grossPayroll) }}</td><td class="text-end amount">{{ money(item.totals.allowances) }}</td><td class="text-end amount">{{ money(item.totals.bonuses) }}</td><td class="text-end amount">{{ money(item.totals.deductions) }}</td><td class="text-end amount">{{ money(item.totals.netPayroll) }}</td><td><button type="button" class="btn btn-sm btn-outline-primary" [attr.aria-label]="'Xem khoản lương của ' + item.employeeName" aria-controls="payroll-line-details" (click)="loadPayrollLines(item)">{{ 'Các khoản lương' | translate }}</button></td></tr> }
-            </tbody></table></div>
-            <app-pagination [page]="result.page" [pages]="result.totalPages" [busy]="payrollEmployeeLoading" (pageChange)="loadPayrollEmployees(batch, $event)" />
+
+    <!-- 5. KHU VỰC DANH SÁCH KỲ LƯƠNG & CHI TIẾT NHÂN VIÊN + KHOẢN LƯƠNG -->
+    <section id="payroll-batch-details" class="payroll-main-sub-workspace" [attr.aria-label]="'Chi tiết các kỳ lương' | translate">
+      <div class="batch-heading">
+        <div>
+          <h3>📋 {{ 'Chi tiết theo kỳ lương' | translate }}</h3>
+          @if (payrollSelection; as selection) {
+            <p class="payroll-selection" aria-live="polite">Đang lọc theo ô ma trận: <strong>{{ selection.label }}</strong></p>
+          } @else {
+            <p class="payroll-selection">Bấm vào dòng kỳ lương hoặc nút <strong>"Chi tiết NV"</strong> để xem danh sách nhân viên và các khoản lương chi tiết.</p>
           }
-        }
-        @if (activePayrollEmployee; as employee) {
-          <section id="payroll-line-details" [attr.aria-label]="'Các khoản lương đã chốt' | translate" [attr.aria-busy]="payrollLineLoading">
-            <div class="batch-heading"><h3>{{ employee.employeeCode }} · {{ employee.employeeName }}</h3><button type="button" class="btn btn-outline-secondary btn-sm" (click)="closePayrollLines()">{{ 'Đóng khoản lương' | translate }}</button></div>
-            @if (payrollLineLoading) { <p class="report-note" role="status">{{ 'Đang tải các khoản lương…' | translate }}</p> }
-            @else if (payrollLineError) { <div class="alert alert-warning" role="alert">{{ payrollLineError | translate }} <button type="button" class="btn btn-sm btn-outline-primary ms-2" (click)="loadPayrollLines(employee)">{{ 'Thử lại' | translate }}</button></div> }
-            @else if (!payrollLines.length) { <p class="report-note">{{ 'Không có khoản lương.' | translate }}</p> }
-            @else {
-              <div class="table-responsive"><table class="table align-middle"><thead><tr><th>{{ 'Mã khoản' | translate }}</th><th>{{ 'Khoản lương' | translate }}</th><th>{{ 'Cộng / Trừ' | translate }}</th><th class="text-end">{{ 'Số tiền (đ)' | translate }}</th><th>{{ 'Diễn giải' | translate }}</th></tr></thead><tbody>
-                @for (line of payrollLines; track line.lineId) { <tr><td>{{ line.componentCode }}</td><td>{{ line.componentName }}</td><td>{{ (line.direction === 'ADD' ? 'Cộng' : 'Trừ') | translate }}</td><td class="text-end amount">{{ money(line.amount) }}</td><td class="report-line-explanation">{{ line.explanation || '—' }}</td></tr> }
-              </tbody></table></div>
-            }
-          </section>
-        }
-      </section>
-    }
+        </div>
+        <div class="detail-switch">
+          @if (payrollSelection || payrollQuarterFilter !== 'all') {
+            <button type="button" class="btn btn-outline-primary btn-sm" (click)="payrollSelection = null; payrollQuarterFilter = 'all'">{{ '↺ Xem tất cả kỳ' | translate }}</button>
+          }
+          <span class="badge text-bg-light border text-secondary px-3 py-2">{{ number(payrollDetailBatches.length) }} {{ 'bảng lương' | translate }} @if (!payrollSelection) { · {{ number(report.payrollRecordCount) }} {{ 'bản ghi lương' | translate }} }</span>
+        </div>
+      </div>
+
+      @if (!payrollDetailBatches.length) {
+        <div class="empty-batches">{{ 'Không có bảng lương đã chốt trong khoảng / quý đã chọn.' | translate }}</div>
+      } @else {
+        <div class="payroll-main-sub-grid" [class.has-subform]="!!activePayrollBatch">
+          <!-- MAIN FORM: BẢNG DANH SÁCH CÁC KỲ LƯƠNG -->
+          <div class="payroll-main-panel">
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0">
+                <caption class="visually-hidden">{{ 'Báo cáo lương theo kỳ' | translate }}</caption>
+                <thead class="table-light">
+                  <tr>
+                    <th scope="col">{{ 'Kỳ lương' | translate }}</th>
+                    <th scope="col">{{ 'Thời gian kỳ' | translate }}</th>
+                    <th scope="col" class="text-end">{{ 'Nhân sự' | translate }}</th>
+                    <th scope="col" class="text-end">{{ 'Trước khấu trừ' | translate }}</th>
+                    <th scope="col" class="text-end">{{ 'Phụ cấp' | translate }}</th>
+                    @if (!activePayrollBatch) {
+                      <th scope="col" class="text-end">{{ 'Thưởng' | translate }}</th>
+                      <th scope="col" class="text-end">{{ 'Khấu trừ' | translate }}</th>
+                    }
+                    <th scope="col" class="text-end">{{ 'Thực nhận (Net)' | translate }}</th>
+                    <th scope="col" class="text-center">{{ 'Chi tiết' | translate }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (batch of payrollDetailBatches; track batch.batchId) {
+                    <tr
+                      [class.table-primary]="activePayrollBatch?.batchId === batch.batchId"
+                      style="cursor: pointer"
+                      (click)="loadPayrollEmployees(batch)">
+                      <td class="batch-code">
+                        <strong>{{ batch.periodCode }}</strong>
+                        <span class="badge text-bg-light border ms-1">v{{ batch.versionNo }}</span>
+                      </td>
+                      <td class="small text-muted">{{ date(batch.periodStart) }} – {{ date(batch.periodEnd) }}</td>
+                      <td class="text-end">{{ number(batch.employeeCount) }} NV</td>
+                      <td class="text-end amount">{{ cleanMoney(batch.totals.grossPayroll) }}</td>
+                      <td class="text-end amount text-info fw-semibold">+{{ cleanMoney(batch.totals.allowances) }}</td>
+                      @if (!activePayrollBatch) {
+                        <td class="text-end amount">{{ cleanMoney(batch.totals.bonuses) }}</td>
+                        <td class="text-end amount text-danger">-{{ cleanMoney(batch.totals.deductions) }}</td>
+                      }
+                      <td class="text-end amount fw-bold text-primary">{{ cleanMoney(batch.totals.netPayroll) }}</td>
+                      <td class="text-center">
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          [class.btn-primary]="activePayrollBatch?.batchId === batch.batchId"
+                          [class.btn-outline-primary]="activePayrollBatch?.batchId !== batch.batchId"
+                          [attr.aria-label]="'Xem nhân viên của kỳ ' + batch.periodCode + ', phiên bản ' + batch.versionNo"
+                          aria-controls="payroll-employee-details"
+                          (click)="loadPayrollEmployees(batch); $event.stopPropagation()">
+                          📊 {{ activePayrollBatch?.batchId === batch.batchId ? 'Đang xem' : 'Chi tiết NV' }}
+                        </button>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- SUBFORM CẤP 1 & CẤP 2: BẢNG LƯƠNG TỪNG NHÂN VIÊN & CÁC KHOẢN LƯƠNG / PHỤ CẤP THÂM NIÊN -->
+          @if (activePayrollBatch; as batch) {
+            <aside id="payroll-employee-details" class="payroll-subform-panel" [attr.aria-label]="'Lương từng nhân viên' | translate" [attr.aria-busy]="payrollEmployeeLoading">
+              <div class="subform-header">
+                <div>
+                  <span class="badge text-bg-primary mb-1">SUBFORM CHI TIẾT KỲ LƯƠNG</span>
+                  <h3>Kỳ {{ batch.periodCode }} · {{ 'Phiên bản' | translate }} v{{ batch.versionNo }} ({{ 'Đã chốt' | translate }})</h3>
+                  <p class="payroll-selection mb-0">{{ date(batch.periodStart) }} – {{ date(batch.periodEnd) }} · Tổng thực nhận: <strong>{{ cleanMoney(batch.totals.netPayroll) }} đ</strong> (Phụ cấp: <strong>+{{ cleanMoney(batch.totals.allowances) }} đ</strong>)</p>
+                </div>
+                <button type="button" class="btn btn-outline-secondary btn-sm" (click)="closePayrollEmployees()">✕ {{ 'Đóng Subform' | translate }}</button>
+              </div>
+
+              <!-- TÌM KIẾM NHANH NHÂN VIÊN TRONG SUBFORM -->
+              <div class="my-2">
+                <input
+                  #empSearchInput
+                  type="text"
+                  class="form-control form-control-sm"
+                  [value]="payrollEmployeeSearch"
+                  (input)="payrollEmployeeSearch = empSearchInput.value"
+                  placeholder="🔍 Tìm nhanh nhân viên trong kỳ này theo Mã NV hoặc Họ tên...">
+              </div>
+
+              @if (payrollEmployeeLoading) {
+                <p class="report-note" role="status">{{ 'Đang tải lương nhân viên…' | translate }}</p>
+              } @else if (payrollEmployeeError) {
+                <div class="alert alert-warning" role="alert">
+                  {{ payrollEmployeeError | translate }}
+                  <button type="button" class="btn btn-sm btn-outline-primary ms-2" (click)="loadPayrollEmployees(batch, payrollEmployeePage)">{{ 'Thử lại' | translate }}</button>
+                </div>
+              } @else if (payrollEmployees; as result) {
+                @if (!filteredPayrollEmployeeItems.length) {
+                  <p class="report-note">{{ 'Không có bản ghi lương nhân viên phù hợp.' | translate }}</p>
+                } @else {
+                  <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle">
+                      <caption class="visually-hidden">{{ 'Lương nhân viên của' | translate }} {{ batch.periodCode }}</caption>
+                      <thead class="table-light">
+                        <tr>
+                          <th>{{ 'Nhân viên' | translate }}</th>
+                          <th class="text-end">{{ 'Trước khấu trừ' | translate }}</th>
+                          <th class="text-end">{{ 'Phụ cấp' | translate }}</th>
+                          <th class="text-end">{{ 'Khấu trừ' | translate }}</th>
+                          <th class="text-end">{{ 'Thực nhận' | translate }}</th>
+                          <th class="text-center">{{ 'Khoản lương' | translate }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (item of filteredPayrollEmployeeItems; track item.payrollDetailId) {
+                          <tr
+                            [class.table-primary]="activePayrollEmployee?.payrollDetailId === item.payrollDetailId"
+                            style="cursor: pointer"
+                            (click)="loadPayrollLines(item)">
+                            <td>
+                              <div class="fw-bold">{{ item.employeeName }}</div>
+                              <small class="text-muted"><code>{{ item.employeeCode }}</code></small>
+                            </td>
+                            <td class="text-end amount">{{ cleanMoney(item.totals.grossPayroll) }}</td>
+                            <td class="text-end amount text-info fw-semibold">+{{ cleanMoney(item.totals.allowances) }}</td>
+                            <td class="text-end amount text-danger">-{{ cleanMoney(item.totals.deductions) }}</td>
+                            <td class="text-end amount fw-bold text-primary">{{ cleanMoney(item.totals.netPayroll) }}</td>
+                            <td class="text-center">
+                              <button
+                                type="button"
+                                class="btn btn-sm"
+                                [class.btn-primary]="activePayrollEmployee?.payrollDetailId === item.payrollDetailId"
+                                [class.btn-outline-primary]="activePayrollEmployee?.payrollDetailId !== item.payrollDetailId"
+                                [attr.aria-label]="'Xem khoản lương của ' + item.employeeName"
+                                aria-controls="payroll-line-details"
+                                (click)="loadPayrollLines(item); $event.stopPropagation()">
+                                📄 {{ activePayrollEmployee?.payrollDetailId === item.payrollDetailId ? 'Đang mở' : 'Các khoản lương' }}
+                              </button>
+                            </td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                  <app-pagination [page]="result.page" [pages]="result.totalPages" [busy]="payrollEmployeeLoading" (pageChange)="loadPayrollEmployees(batch, $event)" />
+                }
+              }
+
+              <!-- SUBFORM CẤP 2: CHI TIẾT TỪNG KHOẢN LƯƠNG & PHỤ CẤP THÂM NIÊN CỦA NHÂN VIÊN -->
+              @if (activePayrollEmployee; as employee) {
+                <section id="payroll-line-details" class="subform-level2-card" [attr.aria-label]="'Các khoản lương đã chốt' | translate" [attr.aria-busy]="payrollLineLoading">
+                  <div class="subform-header">
+                    <div>
+                      <span class="badge text-bg-info mb-1">PHIẾU CHI TIẾT KHOẢN LƯƠNG &amp; PHỤ CẤP</span>
+                      <h4>{{ employee.employeeCode }} · {{ employee.employeeName }}</h4>
+                      <p class="small text-muted mb-0">
+                        Gross: <strong>{{ cleanMoney(employee.totals.grossPayroll) }} đ</strong> ·
+                        Phụ cấp: <strong class="text-info">+{{ cleanMoney(employee.totals.allowances) }} đ</strong> ·
+                        Khấu trừ: <strong class="text-danger">-{{ cleanMoney(employee.totals.deductions) }} đ</strong> ·
+                        Thực nhận: <strong class="text-primary">{{ cleanMoney(employee.totals.netPayroll) }} đ</strong>
+                      </p>
+                    </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" (click)="closePayrollLines()">✕ {{ 'Đóng khoản lương' | translate }}</button>
+                  </div>
+
+                  @if (payrollLineLoading) {
+                    <p class="report-note" role="status">{{ 'Đang tải các khoản lương…' | translate }}</p>
+                  } @else if (payrollLineError) {
+                    <div class="alert alert-warning" role="alert">
+                      {{ payrollLineError | translate }}
+                      <button type="button" class="btn btn-sm btn-outline-primary ms-2" (click)="loadPayrollLines(employee)">{{ 'Thử lại' | translate }}</button>
+                    </div>
+                  } @else if (!payrollLines.length) {
+                    <p class="report-note">{{ 'Không có khoản lương.' | translate }}</p>
+                  } @else {
+                    <div class="table-responsive mt-2">
+                      <table class="table table-sm table-bordered align-middle mb-0">
+                        <thead class="table-light">
+                          <tr>
+                            <th>{{ 'Khoản lương / Phụ cấp' | translate }}</th>
+                            <th class="text-center">{{ 'Loại' | translate }}</th>
+                            <th class="text-end">{{ 'Số tiền (đ)' | translate }}</th>
+                            <th>{{ 'Diễn giải chi tiết' | translate }}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (line of payrollLines; track line.lineId) {
+                            @let isSen = (line.componentName || '').toLowerCase().includes('thâm niên') || (line.explanation || '').toLowerCase().includes('thâm niên');
+                            <tr [class.table-info]="isSen">
+                              <td>
+                                <div class="fw-semibold">
+                                  @if (isSen) { <span class="badge text-bg-primary me-1">🎖️ Thâm niên</span> }
+                                  {{ line.componentName }}
+                                </div>
+                                <small class="text-muted"><code>{{ line.componentCode }}</code></small>
+                              </td>
+                              <td class="text-center">
+                                <span class="badge" [class.text-bg-success]="line.direction === 'ADD'" [class.text-bg-danger]="line.direction !== 'ADD'">
+                                  {{ (line.direction === 'ADD' ? '+ Cộng' : '- Trừ') }}
+                                </span>
+                              </td>
+                              <td class="text-end amount fw-bold" [class.text-success]="line.direction === 'ADD'" [class.text-danger]="line.direction !== 'ADD'">
+                                {{ line.direction === 'ADD' ? '+' : '-' }}{{ cleanMoney(line.amount) }} đ
+                              </td>
+                              <td class="report-line-explanation small">{{ line.explanation || '—' }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+                </section>
+              }
+            </aside>
+          }
+        </div>
+      }
+    </section>
   }
   </div>
 </section>

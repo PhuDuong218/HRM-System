@@ -7,8 +7,18 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Repository JPA quản lý chi tiết bảng lương theo từng nhân viên trong một đợt lương ({@link PayrollDetail}).
+ * Kế thừa {@link JpaRepository} và cung cấp các truy vấn native SQL kiểm tra điều kiện chấm công, hợp đồng lương trước khi tính toán.
+ * {@code @Repository} đánh dấu bean tầng truy xuất dữ liệu.
+ */
 @Repository
 public interface PayrollDetailRepository extends JpaRepository<PayrollDetail, Long> {
+    /**
+     * Chức năng: Tìm danh sách nhân viên có chấm công {@code DI_LAM} đã xác nhận trong kỳ của đợt {@code NHAP} nhưng thiếu hợp đồng/điều khoản lương cơ bản hợp lệ.
+     * Đầu vào: {@code @Param("batchId")} là ID đợt lương; dùng {@code @Query(nativeQuery = true)} đối chiếu {@code attendance_records} với {@code contracts} và {@code contract_salary_terms}.
+     * Xử lý & Kết quả: Trả về {@code List<Long>} chứa các {@code employee_id} thiếu cấu hình lương ({@code base_salary > 0}) tại ngày làm việc.
+     */
     @org.springframework.data.jpa.repository.Query(value = """
             SELECT DISTINCT a.employee_id
             FROM dbo.payroll_batches b
@@ -29,6 +39,11 @@ public interface PayrollDetailRepository extends JpaRepository<PayrollDetail, Lo
             """, nativeQuery = true)
     List<Long> findEmployeesMissingSalary(@org.springframework.data.repository.query.Param("batchId") Long batchId);
 
+    /**
+     * Chức năng: Lấy danh sách ID nhân viên có bản ghi chấm công hợp lệ đã xác nhận ({@code DA_XAC_NHAN}, chưa bị hủy) trong kỳ lương của đợt nháp ({@code NHAP}).
+     * Đầu vào: {@code @Param("batchId")} là ID đợt lương; sử dụng {@code @Query(nativeQuery = true)}.
+     * Xử lý & Kết quả: Lọc các bản ghi chấm công thuộc khoảng thời gian kỳ lương, trả về {@code List<Long>}.
+     */
     @org.springframework.data.jpa.repository.Query(value = """
             SELECT DISTINCT a.employee_id
             FROM dbo.payroll_batches b
@@ -41,6 +56,11 @@ public interface PayrollDetailRepository extends JpaRepository<PayrollDetail, Lo
     List<Long> findDraftEmployeesWithConfirmedAttendance(
             @org.springframework.data.repository.query.Param("batchId") Long batchId);
 
+    /**
+     * Chức năng: Kiểm tra đợt lương hiện tại có đang chứa dữ liệu snapshot tạm tính theo phiên bản chính sách {@code HRM-DRAFT-2026.1} hay không.
+     * Đầu vào: {@code @Param("batchId")} là ID đợt lương; sử dụng {@code @Query(nativeQuery = true)}.
+     * Xử lý & Kết quả: Kiểm tra tồn tại trên {@code payroll_details} nối {@code payroll_snapshots} và ép kiểu sang {@code bit}, trả về {@code boolean}.
+     */
     @org.springframework.data.jpa.repository.Query(value = """
             SELECT CAST(CASE WHEN EXISTS (
                 SELECT 1 FROM dbo.payroll_details d
@@ -50,7 +70,24 @@ public interface PayrollDetailRepository extends JpaRepository<PayrollDetail, Lo
             """, nativeQuery = true)
     boolean hasProvisionalDraft(@org.springframework.data.repository.query.Param("batchId") Long batchId);
 
+    /**
+     * Chức năng: Lấy toàn bộ danh sách chi tiết bảng lương nhân viên thuộc một đợt lương.
+     * Đầu vào: {@code batchId} là ID đợt lương.
+     * Xử lý & Kết quả: Truy vấn theo {@code batchId}, trả về {@code List<PayrollDetail>}.
+     */
     List<PayrollDetail> findByBatchId(Long batchId);
+
+    /**
+     * Chức năng: Tìm bản ghi chi tiết bảng lương của một nhân viên cụ thể trong một đợt lương.
+     * Đầu vào: {@code batchId} là ID đợt lương, {@code employeeId} là ID nhân viên.
+     * Xử lý & Kết quả: Trả về {@code Optional<PayrollDetail>}.
+     */
     Optional<PayrollDetail> findByBatchIdAndEmployeeId(Long batchId, Long employeeId);
+
+    /**
+     * Chức năng: Xóa toàn bộ bản ghi chi tiết lương thuộc một đợt (dùng khi tính lại hoặc hủy bảng lương nháp).
+     * Đầu vào: {@code batchId} là ID đợt lương.
+     * Xử lý & Kết quả: Thực thi xóa theo {@code batchId}, không trả về giá trị.
+     */
     void deleteByBatchId(Long batchId);
 }

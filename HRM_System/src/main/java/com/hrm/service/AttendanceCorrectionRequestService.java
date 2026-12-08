@@ -14,12 +14,19 @@ import org.springframework.web.server.ResponseStatusException;
  * Approval-gated correction; never changes recorded attendance during
  * submission.
  */
+/**
+ * Service (@Service) quản lý quy trình nộp đơn và phê duyệt/từ chối yêu cầu chỉnh sửa công (SUA_CONG).
+ * Chỉ thay đổi dữ liệu chấm công khi được người có thẩm quyền phê duyệt; tuyệt đối không sửa công lúc nhân viên gửi đơn.
+ */
 @Service
 public class AttendanceCorrectionRequestService {
     private final JdbcTemplate db;
     private final AttendanceService attendance;
     private final AttendancePermissionService permissions;
 
+    /**
+     * Chức năng: Hàm khởi tạo tiêm JdbcTemplate, AttendanceService và AttendancePermissionService.
+     */
     public AttendanceCorrectionRequestService(JdbcTemplate db, AttendanceService attendance,
             AttendancePermissionService permissions) {
         this.db = db;
@@ -27,13 +34,24 @@ public class AttendanceCorrectionRequestService {
         this.permissions = permissions;
     }
 
+    /**
+     * Chức năng: Tạo nhanh ngoại lệ 403 Forbidden khi người dùng không đủ quyền thao tác yêu cầu sửa công.
+     */
     private ResponseStatusException deny() {
         return new ResponseStatusException(HttpStatus.FORBIDDEN, "Correction access denied");
     }
 
+    /**
+     * Record nội bộ lưu thông tin tài khoản người thao tác đã xác thực trực tiếp từ bảng accounts và roles.
+     */
     private record Actor(long accountId, Long employeeId, String role) {
     }
 
+    /**
+     * Chức năng: Xác thực tài khoản đang đăng nhập còn hoạt động (is_active=1) trong DB và khớp với thông tin principal.
+     * Đầu vào: principal (thông tin tài khoản từ phiên xác thực).
+     * Xử lý & Kết quả: Truy vấn khóa HOLDLOCK bảng accounts nối roles; nếu không khớp hoặc bị khóa thì ném 403 Forbidden.
+     */
     private Actor active(AuthenticatedAccount principal) {
         if (principal == null || principal.accountId() == null)
             throw deny();
@@ -42,12 +60,18 @@ public class AttendanceCorrectionRequestService {
                 JOIN dbo.roles r ON a.role_id=r.role_id WHERE a.account_id=? AND a.is_active=1
                 """, (rs, i) -> new Actor(rs.getLong(1), rs.getObject(2, Long.class), rs.getString(3)),
                 principal.accountId());
+        // Bảo đảm nhân viên và vai trò hiện tại trong DB trùng khớp với token/principal đang giữ.
         if (a.size() != 1 || !Objects.equals(a.get(0).employeeId(), principal.employeeId()) ||
                 !a.get(0).role().equals(principal.roleCode()))
             throw deny();
         return a.get(0);
     }
 
+    /**
+     * Chức năng: Gửi yêu cầu chỉnh sửa công (SUA_CONG) cho một bản ghi chấm công đã được xác nhận.
+     * Đầu vào / Annotation: @Transactional("scheduleTransactionManager") bảo toàn transaction; nhận principal, attendanceId và DTO correction.
+     * Xử lý & Kết quả: Khóa dòng công, kiểm tra quyền (chủ sở hữu hoặc quản lý có quyền MANAGE), kiểm tra chưa có đơn CHO_DUYET trùng, lưu employee_requests cùng mã băm SHA2_256 trạng thái gốc vào attendance_correction_request_details, ghi audit log và trả về request_id.
+     */
     @Transactional("scheduleTransactionManager")
     public long submit(AuthenticatedAccount principal, long attendanceId, AttendanceCorrection correction) {
         Actor actor = active(principal);
@@ -65,6 +89,7 @@ public class AttendanceCorrectionRequestService {
         if (!owner)
             permissions.requireAttendanceAccess(actor.accountId(), current.employeeId(), current.workDate(),
                     AttendancePermissionService.MANAGE);
+        // Chỉ bản ghi công đã xác nhận (DA_XAC_NHAN) mới phải đi qua quy trình phê duyệt sửa công.
         if (!"DA_XAC_NHAN".equals(current.verificationStatus()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only confirmed attendance uses approval workflow");
         Long pending = db.queryForObject("""
@@ -72,6 +97,7 @@ public class AttendanceCorrectionRequestService {
                 JOIN dbo.employee_requests r ON r.request_id=d.request_id
                 WHERE d.attendance_id=? AND r.status='CHO_DUYET'
                 """, Long.class, attendanceId);
+        // Không cho phép tạo thêm đơn sửa công khi đã có đơn đang chờ duyệt cho cùng bản ghi.
         if (pending != null && pending > 0)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Pending correction exists");
         String code = "ACR-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
@@ -95,6 +121,11 @@ public class AttendanceCorrectionRequestService {
         return id;
     }
 
+    /**
+     * Chức năng: Phê duyệt (approve=true) hoặc từ chối (approve=false) đơn xin chỉnh sửa công đang ở trạng thái CHO_DUYET.
+     * Đầu vào / Annotation: @Transactional("scheduleTransactionManager"); nhận principal, requestId, cờ approve và rejectionReason (bắt buộc khi từ chối).
+     * Xử lý & Kết quả: Chặn tự duyệt đơn của mình, kiểm tra đủ quyền MANAGE và CONFIRM theo ngày công; nếu duyệt thì đối chiếu fingerprint gốc, kiểm tra kỳ lương chưa khóa/OT chưa chốt/không trùng giờ công khác, rồi cập nhật attendance_records, đóng đơn DA_DUYET và ghi audit_logs.
+     */
     @Transactional("scheduleTransactionManager")
     public void decide(AuthenticatedAccount principal, long requestId, boolean approve, String rejectionReason) {
         Actor actor = active(principal);
@@ -114,9 +145,11 @@ public class AttendanceCorrectionRequestService {
         Object[] v = list.get(0);
         if (!"CHO_DUYET".equals(v[0]))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Request closed");
+        // Nguyên tắc tách biệt nhiệm vụ: người tạo đơn hoặc nhân viên thụ hưởng không được tự phê duyệt/từ chối đơn của chính mình.
         if (actor.accountId() == ((Long) v[1]) || Objects.equals(actor.employeeId(), (Long) v[2]))
             throw deny();
         AttendanceView original = attendance.get((Long) v[3]);
+        // Người xử lý đơn phải đồng thời có quyền MANAGE và quyền CONFIRM trên nhân viên tại ngày làm việc đó.
         permissions.requireAttendanceAccess(actor.accountId(), original.employeeId(), original.workDate(),
                 AttendancePermissionService.MANAGE);
         permissions.requireAttendanceAccess(actor.accountId(), original.employeeId(), original.workDate(),
@@ -136,6 +169,7 @@ public class AttendanceCorrectionRequestService {
                     WHERE a.attendance_id=?
                     """, (rs, i) -> new Object[] { rs.getDate(1).toLocalDate(), rs.getString(2), rs.getBytes(3) },
                     (Long) v[3]);
+            // Đối chiếu mã băm SHA2_256 để bảo đảm bản ghi công chưa bị sửa đổi kể từ lúc nộp đơn.
             if (rows.size() != 1 || !"DA_XAC_NHAN".equals(rows.get(0)[1])
                     || !Arrays.equals(expected, (byte[]) rows.get(0)[2]))
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Attendance changed since submission");
@@ -162,6 +196,7 @@ public class AttendanceCorrectionRequestService {
             if (confirmedOt == null || confirmedOt > 0)
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "Confirmed overtime requires separate reconciliation");
+            // Nếu kết quả mới là DI_LAM thì không được trùng khung giờ với bản ghi công đã xác nhận khác.
             if ("DI_LAM".equals(v[7])) {
                 Long overlapped = db.queryForObject("""
                         SELECT COUNT_BIG(*) FROM dbo.attendance_records a WITH(HOLDLOCK)
@@ -212,6 +247,9 @@ public class AttendanceCorrectionRequestService {
         audit(actor.accountId(), requestId, "ATTENDANCE_CORRECTION_REJECT", rejectionReason);
     }
 
+    /**
+     * Chức năng: Ghi một dòng nhật ký thao tác liên quan đến bảng employee_requests vào dbo.audit_logs.
+     */
     private void audit(long actor, long request, String action, String reason) {
         db.update("""
                 INSERT dbo.audit_logs(actor_account_id,action,target_table,target_record_key,reason)

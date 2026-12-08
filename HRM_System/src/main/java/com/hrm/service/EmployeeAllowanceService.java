@@ -19,6 +19,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Service quản lý nghiệp vụ phụ cấp của nhân viên theo các khoảng thời gian hiệu lực.
+ * @Service đánh dấu bean tầng nghiệp vụ; @Transactional(readOnly = true) mặc định chỉ đọc
+ * để tối ưu truy vấn, các thao tác ghi dữ liệu sẽ ghi đè bằng @Transactional.
+ */
 /** Allowance periods include both effective dates. A null end means the period is open. */
 @Service
 @Transactional(readOnly = true)
@@ -31,7 +36,11 @@ public class EmployeeAllowanceService {
     private final Clock clock;
     @PersistenceContext
     private EntityManager em;
+    private PayrollExecutionService payrollExecutionService;
 
+    /**
+     * Chức năng: Khởi tạo service với các repository, audit log, guard khóa kỳ lương và đồng hồ hệ thống.
+     */
     public EmployeeAllowanceService(EmployeeAllowanceRepository allowances, AllowanceTypeRepository types,
             EmployeeRepository employees, BusinessAuditService audit, PayrollHistoryGuard guard, Clock clock) {
         this.allowances = allowances;
@@ -42,25 +51,55 @@ public class EmployeeAllowanceService {
         this.clock = clock;
     }
 
+    /**
+     * Chức năng: Tiêm tùy chọn PayrollExecutionService theo cơ chế khởi tạo trễ (@Lazy) để tránh phụ thuộc vòng.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    public void setPayrollExecutionService(PayrollExecutionService payrollExecutionService) {
+        this.payrollExecutionService = payrollExecutionService;
+    }
+
+    /**
+     * Chức năng: Lấy danh sách phụ cấp của nhân viên sắp xếp tăng dần theo ngày bắt đầu hiệu lực.
+     * Đầu vào / Annotation: employeeId (ID nhân viên); @Transactional cho phép ghi vì có thể đồng bộ phụ cấp thâm niên.
+     * Xử lý & Kết quả: Kiểm tra nhân viên tồn tại, đồng bộ phụ cấp thâm niên đến ngày hiện tại và trả về List<EmployeeAllowanceResponse>.
+     */
+    @Transactional
     public List<EmployeeAllowanceResponse> list(Long employeeId) {
         if (!employees.existsById(employeeId))
             throw missing();
+        if (payrollExecutionService != null) {
+            payrollExecutionService.ensureSeniorityAllowancesSynced(LocalDate.now(clock));
+        }
         return allowances.findByEmployee_EmployeeIdOrderByEffectiveFromAsc(employeeId).stream().map(this::dto).toList();
     }
 
+    /**
+     * Chức năng: Lấy chi tiết một khoản phụ cấp đã gán cho nhân viên.
+     * Đầu vào: employeeId (ID nhân viên), id (ID bản ghi phụ cấp).
+     * Xử lý & Kết quả: Kiểm tra tồn tại qua require() và ánh xạ sang EmployeeAllowanceResponse.
+     */
     public EmployeeAllowanceResponse get(Long employeeId, Long id) {
         return dto(require(employeeId, id));
     }
 
+    /**
+     * Chức năng: Gán mới một khoản phụ cấp cho nhân viên.
+     * Đầu vào / Annotation: employeeId (ID nhân viên), r (dữ liệu phụ cấp cần gán); @Transactional mở giao dịch ghi.
+     * Xử lý & Kết quả: Khóa nhân viên, kiểm tra hợp lệ nghiệp vụ và kỳ lương, lưu DB, ghi audit ALLOWANCE_ASSIGN và trả về DTO.
+     */
     @Transactional
     public EmployeeAllowanceResponse create(Long employeeId, EmployeeAllowanceRequest r) {
         Employee employee = lockEmployee(employeeId);
+        // Chỉ cho phép gán phụ cấp mới cho nhân viên đang làm việc
         if (employee.getEmploymentStatus() != EmploymentStatus.DANG_LAM)
             throw bad("Chỉ gán mới cho nhân viên đang làm");
         AllowanceType type = activeType(r.allowanceTypeId());
         validateDates(r);
         var amountType = validateAmountType(r, AllowanceAmountType.FIXED);
         noOverlap(employeeId, r, null);
+        // Chặn thao tác nếu khoảng hiệu lực rơi vào kỳ lương đã chốt
         guard.assertMutable(employeeId, r.effectiveFrom(), r.effectiveTo());
         var a = new EmployeeAllowance();
         a.setEmployee(employee);
@@ -74,11 +113,17 @@ public class EmployeeAllowanceService {
         return after;
     }
 
+    /**
+     * Chức năng: Cập nhật khoản phụ cấp chưa đến ngày hiệu lực (được lên lịch ở tương lai).
+     * Đầu vào / Annotation: employeeId (ID nhân viên), id (ID phụ cấp), r (thông tin mới); @Transactional mở giao dịch ghi.
+     * Xử lý & Kết quả: Khóa nhân viên, xác nhận khoảng cũ/mới đều ở tương lai và không chạm kỳ lương đã chốt, lưu DB và ghi audit ALLOWANCE_UPDATE.
+     */
     @Transactional
     public EmployeeAllowanceResponse updateFuture(Long employeeId, Long id, EmployeeAllowanceRequest r) {
         lockEmployee(employeeId);
         var a = refresh(employeeId, id);
         assertFuture(a);
+        // Ngày hiệu lực mới sau khi sửa cũng phải nằm ở tương lai
         if (!r.effectiveFrom().isAfter(LocalDate.now(clock)))
             throw bad("Bản sửa cũng phải ở tương lai");
         sameType(a, r);
@@ -97,6 +142,11 @@ public class EmployeeAllowanceService {
         return after;
     }
 
+    /**
+     * Chức năng: Xóa bỏ một khoản phụ cấp ở tương lai chưa bắt đầu hiệu lực.
+     * Đầu vào / Annotation: employeeId (ID nhân viên), id (ID phụ cấp), reason (lý do xóa); @Transactional mở giao dịch ghi.
+     * Xử lý & Kết quả: Khóa nhân viên, xác nhận bản ghi ở tương lai và lý do hợp lệ, sau đó gọi deleteAssignment().
+     */
     @Transactional
     public void deleteFuture(Long employeeId, Long id, String reason) {
         lockEmployee(employeeId);
@@ -106,6 +156,11 @@ public class EmployeeAllowanceService {
         deleteAssignment(a, reason);
     }
 
+    /**
+     * Chức năng: Hàm nội bộ xóa bản ghi phụ cấp sau khi kiểm tra không ảnh hưởng kỳ lương đã chốt.
+     * Đầu vào: a (entity EmployeeAllowance), reason (lý do xóa).
+     * Xử lý & Kết quả: Gọi guard.assertMutable(), xóa bản ghi qua repository và ghi audit ALLOWANCE_DELETE.
+     */
     private void deleteAssignment(EmployeeAllowance a, String reason) {
         guard.assertMutable(a.getEmployee().getEmployeeId(), a.getEffectiveFrom(), a.getEffectiveTo());
         var before = dto(a);
@@ -114,6 +169,11 @@ public class EmployeeAllowanceService {
         audit.record("employee_allowances", a.getEmployeeAllowanceId(), "ALLOWANCE_DELETE", reason.trim(), before, null);
     }
 
+    /**
+     * Chức năng: Đổi mức hoặc cách tính phụ cấp kể từ một ngày hiệu lực mới.
+     * Đầu vào / Annotation: employeeId (ID nhân viên), id (ID bản ghi cũ), request (cấu hình phụ cấp mới); @Transactional mở giao dịch ghi.
+     * Xử lý & Kết quả: Đóng khoảng cũ vào ngày trước effectiveFrom mới, tạo khoảng mới và ghi 2 log ALLOWANCE_CLOSE, ALLOWANCE_ASSIGN.
+     */
     @Transactional
     public EmployeeAllowanceResponse changeFrom(Long employeeId, Long id, AllowanceChangeRequest request) {
         lockEmployee(employeeId);
@@ -123,11 +183,13 @@ public class EmployeeAllowanceService {
         activeType(r.allowanceTypeId());
         validateDates(r);
         var amountType = validateAmountType(r, old.getAmountType());
+        // Không cho phép đổi mức hồi tố về quá khứ hoặc trước ngày bắt đầu của khoảng cũ
         if (r.effectiveFrom().isBefore(LocalDate.now(clock)) || !r.effectiveFrom().isAfter(old.getEffectiveFrom())) {
             throw bad("Ngày đổi phải từ hôm nay và sau ngày bắt đầu cũ");
         }
         if (!Objects.equals(r.effectiveTo(), old.getEffectiveTo()))
             throw bad("Giữ ngày cuối của khoảng cũ khi đổi mức");
+        // Đóng khoảng cũ tại ngày liền trước ngày bắt đầu mức mới
         LocalDate end = r.effectiveFrom().minusDays(1);
         noOverlap(employeeId, r, id);
         guard.assertMutable(employeeId, r.effectiveFrom(), r.effectiveTo());
@@ -148,6 +210,11 @@ public class EmployeeAllowanceService {
         return after;
     }
 
+    /**
+     * Chức năng: Ngừng hưởng phụ cấp kể từ ngày stopFrom (ngày stopFrom không còn tính phụ cấp).
+     * Đầu vào / Annotation: employeeId (ID nhân viên), id (ID phụ cấp), r (ngày ngừng và lý do); @Transactional mở giao dịch ghi.
+     * Xử lý & Kết quả: Kiểm tra không ngừng hồi tố và giữ tối thiểu 1 ngày hiệu lực, sau đó gọi endAssignment().
+     */
     /** stopFrom is the first excluded day, so the previous day can equal effectiveFrom. */
     @Transactional
     public EmployeeAllowanceResponse endFrom(Long employeeId, Long id, AllowanceEndRequest r) {
@@ -163,6 +230,11 @@ public class EmployeeAllowanceService {
         return endAssignment(a, r.stopFrom(), r.reason());
     }
 
+    /**
+     * Chức năng: Ngừng toàn bộ các khoản phụ cấp còn hiệu lực từ ngày date trở đi (thường gọi khi nhân viên nghỉ việc).
+     * Đầu vào / Annotation: employeeId (ID nhân viên), date (ngày ngừng), reason (lý do); Propagation.MANDATORY bắt buộc chạy trong transaction có sẵn.
+     * Xử lý & Kết quả: Khóa nhân viên, đóng các khoản đang hưởng tại date - 1 và xóa các khoản lên lịch từ date trở đi.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public void endAllFrom(Long employeeId, LocalDate date, String reason) {
         if (employeeId == null || date == null) {
@@ -182,6 +254,11 @@ public class EmployeeAllowanceService {
         }
     }
 
+    /**
+     * Chức năng: Hàm nội bộ cập nhật ngày kết thúc phụ cấp thành stopFrom - 1 và ghi nhật ký.
+     * Đầu vào: a (entity EmployeeAllowance), stopFrom (ngày bắt đầu ngừng hưởng), reason (lý do).
+     * Xử lý & Kết quả: Kiểm tra khóa kỳ lương, lưu effectiveTo mới, ghi audit ALLOWANCE_END và trả về DTO.
+     */
     private EmployeeAllowanceResponse endAssignment(EmployeeAllowance a, LocalDate stopFrom, String reason) {
         guard.assertMutable(a.getEmployee().getEmployeeId(), stopFrom, a.getEffectiveTo());
         var before = dto(a);
@@ -193,10 +270,16 @@ public class EmployeeAllowanceService {
         return after;
     }
 
+    /**
+     * Chức năng: Khóa bi quan (FOR UPDATE) bản ghi nhân viên trong DB để tránh xung đột xử lý đồng thời.
+     */
     private Employee lockEmployee(Long id) {
         return employees.findByIdForUpdate(id).orElseThrow(this::missing);
     }
 
+    /**
+     * Chức năng: Khóa, nạp lại dữ liệu mới nhất và kiểm tra loại phụ cấp còn đang hoạt động.
+     */
     private AllowanceType activeType(Long id) {
         var type = types.findByIdForUpdate(id).orElseThrow(this::missing);
         em.refresh(type);
@@ -205,36 +288,57 @@ public class EmployeeAllowanceService {
         return type;
     }
 
+    /**
+     * Chức năng: Tìm bản ghi phụ cấp theo ID và ID nhân viên sở hữu, không thấy thì ném lỗi 404.
+     */
     private EmployeeAllowance require(Long employeeId, Long id) {
         return allowances.findByEmployeeAllowanceIdAndEmployee_EmployeeId(id, employeeId).orElseThrow(this::missing);
     }
 
+    /**
+     * Chức năng: Lấy bản ghi phụ cấp và gọi em.refresh để đồng bộ trạng thái mới nhất từ DB sau khi khóa.
+     */
     private EmployeeAllowance refresh(Long employeeId, Long id) {
         var a = require(employeeId, id);
         em.refresh(a);
         return a;
     }
 
+    /**
+     * Chức năng: Đảm bảo không được thay đổi loại phụ cấp của bản ghi đã gán trước đó.
+     */
     private void sameType(EmployeeAllowance a, EmployeeAllowanceRequest r) {
         if (!a.getAllowanceType().getAllowanceTypeId().equals(r.allowanceTypeId()))
             throw bad("Không đổi loại/nhân viên của bản đã gán");
     }
 
+    /**
+     * Chức năng: Chặn sửa/xóa trực tiếp nếu phụ cấp đã đến ngày hiệu lực (phải dùng changeFrom/endFrom).
+     */
     private void assertFuture(EmployeeAllowance a) {
         if (!a.getEffectiveFrom().isAfter(LocalDate.now(clock)))
             throw bad("Không sửa/xóa bản đã hiệu lực; dùng change-from/end-from");
     }
 
+    /**
+     * Chức năng: Kiểm tra ngày kết thúc (nếu có) không được đứng trước ngày bắt đầu hiệu lực.
+     */
     private void validateDates(EmployeeAllowanceRequest r) {
         if (r.effectiveTo() != null && r.effectiveTo().isBefore(r.effectiveFrom()))
             throw bad("Ngày kết thúc phải từ ngày bắt đầu trở đi.");
     }
 
+    /**
+     * Chức năng: Kiểm tra lý do thao tác không được để trống và tối đa 500 ký tự.
+     */
     private void validateReason(String r) {
         if (r == null || r.isBlank() || r.length() > 500)
             throw bad("Cần lý do <=500 ký tự");
     }
 
+    /**
+     * Chức năng: Kiểm tra khoảng thời gian mới không bị trùng với khoản phụ cấp cùng loại của nhân viên.
+     */
     private void noOverlap(Long employeeId, EmployeeAllowanceRequest r, Long exceptId) {
         if (allowances.countOverlapping(employeeId, r.allowanceTypeId(), r.effectiveFrom(), r.effectiveTo(),
                 exceptId) > 0) {
@@ -242,6 +346,9 @@ public class EmployeeAllowanceService {
         }
     }
 
+    /**
+     * Chức năng: Xác thực kiểu tính phụ cấp (cố định hoặc % lương cơ bản) và giới hạn tỷ lệ trong khoảng 0-100%.
+     */
     private AllowanceAmountType validateAmountType(EmployeeAllowanceRequest request, AllowanceAmountType currentType) {
         if (request.amountType() == null && currentType == AllowanceAmountType.PERCENT_BASE_SALARY)
             throw bad("Cần gửi amountType khi sửa hoặc đổi mức phụ cấp theo phần trăm");
@@ -253,6 +360,9 @@ public class EmployeeAllowanceService {
         return amountType;
     }
 
+    /**
+     * Chức năng: Ánh xạ các thông tin hiệu lực, số tiền và ghi chú từ request vào entity EmployeeAllowance.
+     */
     private void apply(EmployeeAllowance a, EmployeeAllowanceRequest r, AllowanceAmountType amountType) {
         a.setEffectiveFrom(r.effectiveFrom());
         a.setEffectiveTo(r.effectiveTo());
@@ -262,6 +372,9 @@ public class EmployeeAllowanceService {
         a.setConditionNote(r.conditionNote());
     }
 
+    /**
+     * Chức năng: Chuyển đổi entity EmployeeAllowance sang DTO EmployeeAllowanceResponse trả về API.
+     */
     private EmployeeAllowanceResponse dto(EmployeeAllowance a) {
         return new EmployeeAllowanceResponse(a.getEmployeeAllowanceId(), a.getEmployee().getEmployeeId(),
                 a.getAllowanceType().getAllowanceTypeId(), a.getAllowanceType().getTypeCode(),
@@ -270,10 +383,16 @@ public class EmployeeAllowanceService {
                 a.getAmountType());
     }
 
+    /**
+     * Chức năng: Tạo ngoại lệ BusinessException mã 404 khi không tìm thấy nhân viên, loại hoặc bản ghi phụ cấp.
+     */
     private BusinessException missing() {
         return new BusinessException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân viên/loại/khoản phụ cấp phù hợp");
     }
 
+    /**
+     * Chức năng: Tạo ngoại lệ BusinessException mã 400 kèm thông điệp lỗi nghiệp vụ.
+     */
     private BusinessException bad(String m) {
         return new BusinessException(HttpStatus.BAD_REQUEST, m);
     }

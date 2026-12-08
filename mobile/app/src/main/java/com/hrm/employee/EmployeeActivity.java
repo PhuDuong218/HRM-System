@@ -39,7 +39,7 @@ public class EmployeeActivity extends AppCompatActivity {
             runOnUiThread(()->{evidenceUploading=false;if(target==leaveEvidenceTarget){target.setText(uploaded.optString("reference"));target.setError(null);toast("Đã đính kèm minh chứng");}});
         }catch(Exception error){runOnUiThread(()->{evidenceUploading=false;if(target==leaveEvidenceTarget){target.setText("");target.setError(HrmApi.message(error));target.requestFocus();}});}});
     });
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService executor = Executors.newFixedThreadPool(3);
     private HrmApplication session;
     private HrmApi api;
     private MobileNotifications notifications;
@@ -52,6 +52,8 @@ public class EmployeeActivity extends AppCompatActivity {
     private int pendingReads = 0;
     private LocalDate from = today().minusDays(7), to = today().plusDays(30);
     private long selectedPayslipId = 0L;
+    private long selectedProjectId = 0L;
+    private JSONObject selectedProjectCache = null;
 
     private interface Reply {
         void accept(JSONObject value) throws Exception;
@@ -116,11 +118,25 @@ public class EmployeeActivity extends AppCompatActivity {
             @Override
             public void handleOnBackPressed() {
                 if (writing) return;
+                if ("profile".equals(section) && "contract_detail".equals(profileSubPage)) {
+                    showProfileContracts();
+                    return;
+                }
                 if ("profile".equals(section) && !"hub".equals(profileSubPage)) {
                     profileSubPage = "edit_profile".equals(profileSubPage) && profileEditFromAccountInfo
                             ? "account_info"
                             : "hub";
                     profileEditFromAccountInfo = false;
+                    render();
+                    return;
+                }
+                if ("project-detail".equals(section)) {
+                    section = "projects";
+                    render();
+                    return;
+                }
+                if ("projects".equals(section)) {
+                    section = "home";
                     render();
                     return;
                 }
@@ -135,8 +151,10 @@ public class EmployeeActivity extends AppCompatActivity {
             }
         });
         findViewById(R.id.employeeRefresh).setOnClickListener(v -> {
-            if (!writing)
+            if (!writing) {
+                if (api != null) api.clearCache();
                 render();
+            }
         });
         notifications=new MobileNotifications(this,api,session,findViewById(R.id.employeeBell),findViewById(R.id.employeeNotificationBadge));
         render();
@@ -145,7 +163,7 @@ public class EmployeeActivity extends AppCompatActivity {
     @Override protected void onResume(){
         super.onResume();
         if(notifications!=null)notifications.start();
-        if(body!=null && api!=null && session!=null && session.token()!=null && !writing && pendingReads==0)render();
+        if(body!=null && body.getChildCount()==0 && api!=null && session!=null && session.token()!=null && !writing && pendingReads==0)render();
     }
 
     @Override protected void onPause(){if(notifications!=null)notifications.stop();super.onPause();}
@@ -398,6 +416,10 @@ public class EmployeeActivity extends AppCompatActivity {
     }
 
     private void fetch(String path, Reply reply) {
+        fetch(path, reply, this::error);
+    }
+
+    private void fetch(String path, Reply reply, java.util.function.Consumer<String> onError) {
         int version = generation;
         ++pendingReads;
         loading.setVisibility(View.VISIBLE);
@@ -413,7 +435,7 @@ public class EmployeeActivity extends AppCompatActivity {
                     try {
                         reply.accept(data);
                     } catch (Exception e) {
-                        error("Dữ liệu phản hồi không hợp lệ.");
+                        onError.accept("Dữ liệu phản hồi không hợp lệ.");
                     }
                 });
             } catch (Exception e) {
@@ -426,7 +448,7 @@ public class EmployeeActivity extends AppCompatActivity {
                         session.clearSession();
                         signOutLocal();
                     } else
-                        error(HrmApi.message(e));
+                        onError.accept(HrmApi.message(e));
                 });
             }
         });
@@ -513,6 +535,12 @@ public class EmployeeActivity extends AppCompatActivity {
             case "salary":
                 salary();
                 break;
+            case "projects":
+                projects();
+                break;
+            case "project-detail":
+                projectDetail();
+                break;
             default:
                 home();
         }
@@ -536,6 +564,10 @@ public class EmployeeActivity extends AppCompatActivity {
         });
         button(quick, "Phiếu lương của tôi", false, () -> {
             section = "salary";
+            render();
+        });
+        button(quick, "Dự án của tôi", false, () -> {
+            section = "projects";
             render();
         });
         fetch("/api/attendance-workspace/records?mine=true&from=" + today() + "&to=" + today() + "&page=0", data -> {
@@ -2084,6 +2116,9 @@ public class EmployeeActivity extends AppCompatActivity {
     }
 
     private String profileSubPage = "hub";
+    private static final int PROFILE_CONTRACT_PAGE_SIZE = 20;
+    private int profileContractPage;
+    private long profileContractId;
     private boolean profileEditFromAccountInfo = false;
     private boolean profileSoundEnabled = true;
     private boolean profileSecurityLockEnabled = false;
@@ -2346,6 +2381,9 @@ public class EmployeeActivity extends AppCompatActivity {
             case "contracts":
                 profileContractsAndDecisionsPage();
                 break;
+            case "contract_detail":
+                profileContractDetailPage();
+                break;
             case "settings":
                 profileSettingsPage();
                 break;
@@ -2393,13 +2431,13 @@ public class EmployeeActivity extends AppCompatActivity {
             render();
         });
 
-        // 2. Banner vàng kim nổi bật "NÂNG CẤP ỨNG DỤNG / Gói trọn đời" (giống hệt Hình 7 -> bấm vào mở trang Nâng cấp gói Plus / Premium)
+        // 2. Banner xanh dương đồng bộ "NÂNG CẤP ỨNG DỤNG / Gói trọn đời" (-> bấm vào mở trang Nâng cấp gói Plus / Premium)
         LinearLayout goldBanner = new LinearLayout(this);
         goldBanner.setOrientation(LinearLayout.HORIZONTAL);
         goldBanner.setGravity(Gravity.CENTER_VERTICAL);
         android.graphics.drawable.GradientDrawable goldBg = new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xffeab308, 0xfffef08a, 0xffeab308});
+                new int[]{0xff1e40af, 0xff2563eb, 0xff1d4ed8});
         goldBg.setCornerRadius(dp(16));
         goldBanner.setBackground(goldBg);
         goldBanner.setPadding(dp(16), dp(14), dp(16), dp(14));
@@ -2418,7 +2456,7 @@ public class EmployeeActivity extends AppCompatActivity {
         goldTextCol.setOrientation(LinearLayout.VERTICAL);
         TextView gt1 = text("NÂNG CẤP ỨNG DỤNG", 16, Color.WHITE, true);
         ((LinearLayout.LayoutParams) gt1.getLayoutParams()).bottomMargin = dp(2);
-        TextView gt2 = text("Gói trọn đời", 14, Color.WHITE, false);
+        TextView gt2 = text("Gói trọn đời", 14, 0xffdbeafe, false);
         ((LinearLayout.LayoutParams) gt2.getLayoutParams()).bottomMargin = 0;
         goldTextCol.addView(gt1);
         goldTextCol.addView(gt2);
@@ -2430,12 +2468,12 @@ public class EmployeeActivity extends AppCompatActivity {
         goldBanner.addView(diamond);
         body.addView(goldBanner);
 
-        // 3. Pill bar viền vàng nhạt "👑 Quản lý gói nâng cấp" (giống hệt Hình 7 -> bấm vào mở trang < Quản lý gói nâng cấp)
+        // 3. Pill bar viền xanh nhạt đồng bộ "👑 Quản lý gói nâng cấp" (-> bấm vào mở trang < Quản lý gói nâng cấp)
         LinearLayout pillBar = new LinearLayout(this);
         pillBar.setOrientation(LinearLayout.HORIZONTAL);
         pillBar.setGravity(Gravity.CENTER_VERTICAL);
-        android.graphics.drawable.GradientDrawable pillBg = rounded(0xfffff9db, 24);
-        pillBg.setStroke(dp(1), 0xffe5c158);
+        android.graphics.drawable.GradientDrawable pillBg = rounded(0xffeff6ff, 24);
+        pillBg.setStroke(dp(1), 0xff93c5fd);
         pillBar.setBackground(pillBg);
         pillBar.setPadding(dp(16), dp(11), dp(16), dp(11));
         LinearLayout.LayoutParams pbp = new LinearLayout.LayoutParams(-1, -2);
@@ -2447,10 +2485,10 @@ public class EmployeeActivity extends AppCompatActivity {
             profileSubPage = "manage_plan";
             render();
         });
-        TextView crownTitle = text("👑   Quản lý gói nâng cấp", 15, 0xff111827, true);
+        TextView crownTitle = text("👑   Quản lý gói nâng cấp", 15, 0xff1e3a8a, true);
         ((LinearLayout.LayoutParams) crownTitle.getLayoutParams()).bottomMargin = 0;
         pillBar.addView(crownTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView pillChev = text("›", 20, 0xff111827, true);
+        TextView pillChev = text("›", 20, 0xff1e3a8a, true);
         ((LinearLayout.LayoutParams) pillChev.getLayoutParams()).bottomMargin = 0;
         ((LinearLayout.LayoutParams) pillChev.getLayoutParams()).width = -2;
         pillBar.addView(pillChev);
@@ -2492,8 +2530,8 @@ public class EmployeeActivity extends AppCompatActivity {
                 });
         addProfileMenuRow(salaryGroup, "📑", "Hợp đồng và quyết định",
                 "Hợp đồng lao động, quyết định khen thưởng & kỷ luật", 0xff111827, null, false, () -> {
-                    profileSubPage = "contracts";
-                    render();
+                    profileContractPage = 0;
+                    showProfileContracts();
                 });
 
         // 6. Mục "Ứng dụng" — Giống hệt Hình 7 (Cài đặt chung, Góp ý cho ứng dụng, Hướng dẫn sử dụng)
@@ -2755,12 +2793,12 @@ public class EmployeeActivity extends AppCompatActivity {
         tabPill.addView(premiumTab, new LinearLayout.LayoutParams(0, -2, 1));
         mainBox.addView(tabPill);
 
-        // Thẻ Giá gói nâng cấp (Plus: 300,000 đ / 600,000 đ nền xanh nhạt | Premium: 400,000 đ / 800,000 đ nền vàng kim)
+        // Thẻ Giá gói nâng cấp (Plus & Premium đều dùng tông xanh dương đồng bộ giao diện)
         LinearLayout priceCard = new LinearLayout(this);
         priceCard.setOrientation(LinearLayout.HORIZONTAL);
         priceCard.setGravity(Gravity.CENTER_VERTICAL);
-        android.graphics.drawable.GradientDrawable priceBg = rounded(isPremium ? 0xfffde047 : 0xffeef5ff, 14);
-        priceBg.setStroke(dp(1.5f), isPremium ? 0xffca8a04 : 0xff2563eb);
+        android.graphics.drawable.GradientDrawable priceBg = rounded(isPremium ? 0xffdbeafe : 0xffeef5ff, 14);
+        priceBg.setStroke(dp(1.5f), isPremium ? 0xff1d4ed8 : 0xff2563eb);
         priceCard.setBackground(priceBg);
         priceCard.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams pcp = new LinearLayout.LayoutParams(-1, -2);
@@ -2769,9 +2807,9 @@ public class EmployeeActivity extends AppCompatActivity {
 
         LinearLayout priceLeft = new LinearLayout(this);
         priceLeft.setOrientation(LinearLayout.VERTICAL);
-        TextView pl1 = text("Gói nâng cấp chỉ", 16, 0xff111827, true);
+        TextView pl1 = text("Gói nâng cấp chỉ", 16, 0xff1e3a8a, true);
         ((LinearLayout.LayoutParams) pl1.getLayoutParams()).bottomMargin = dp(4);
-        TextView pl2 = text(isPremium ? "Tiết kiệm 400,000 đ" : "Tiết kiệm 300,000 đ", 14, isPremium ? 0xff854d0e : 0xff7b8798, false);
+        TextView pl2 = text(isPremium ? "Tiết kiệm 400,000 đ" : "Tiết kiệm 300,000 đ", 14, 0xff1d4ed8, false);
         ((LinearLayout.LayoutParams) pl2.getLayoutParams()).bottomMargin = 0;
         priceLeft.addView(pl1);
         priceLeft.addView(pl2);
@@ -2779,10 +2817,10 @@ public class EmployeeActivity extends AppCompatActivity {
         LinearLayout priceRight = new LinearLayout(this);
         priceRight.setOrientation(LinearLayout.VERTICAL);
         priceRight.setGravity(Gravity.END);
-        TextView pr1 = text(isPremium ? "400,000 đ" : "300,000 đ", 18, 0xff111827, true);
+        TextView pr1 = text(isPremium ? "400,000 đ" : "300,000 đ", 18, 0xff1e3a8a, true);
         pr1.setGravity(Gravity.END);
         ((LinearLayout.LayoutParams) pr1.getLayoutParams()).bottomMargin = dp(4);
-        TextView pr2 = text(isPremium ? "800,000 đ" : "600,000 đ", 14, isPremium ? 0xff854d0e : 0xff7b8798, false);
+        TextView pr2 = text(isPremium ? "800,000 đ" : "600,000 đ", 14, 0xff64748b, false);
         pr2.setGravity(Gravity.END);
         pr2.setPaintFlags(pr2.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
         ((LinearLayout.LayoutParams) pr2.getLayoutParams()).bottomMargin = 0;
@@ -2901,10 +2939,10 @@ public class EmployeeActivity extends AppCompatActivity {
         subscribeBtn.setText(isPremium ? "Đăng ký gói Premium" : "Đăng ký gói Plus");
         subscribeBtn.setAllCaps(false);
         subscribeBtn.setTextSize(16);
-        subscribeBtn.setTextColor(isPremium ? 0xff111827 : Color.WHITE);
+        subscribeBtn.setTextColor(Color.WHITE);
         subscribeBtn.setTypeface(null, Typeface.BOLD);
         subscribeBtn.setCornerRadius(dp(12));
-        subscribeBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(isPremium ? 0xfffacc15 : 0xff1d61e7));
+        subscribeBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(isPremium ? 0xff1e40af : 0xff1d61e7));
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, dp(52));
         subscribeBtn.setLayoutParams(subParams);
         subscribeBtn.setOnClickListener(v -> {
@@ -3079,6 +3117,11 @@ public class EmployeeActivity extends AppCompatActivity {
         EditText addressEdit = addStyledInputBox(str(p, "address"), "📍",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, true);
 
+        addStyledFieldLabel("Lý do thay đổi", true);
+        EditText reasonEdit = addStyledInputBox("Cập nhật thông tin liên hệ cá nhân", "📝",
+                InputType.TYPE_CLASS_TEXT, true);
+        reasonEdit.setHint("Nhập lý do thay đổi thông tin");
+
         TextView helperTv = text("Bạn có thể cập nhật Số điện thoại, Email và Địa chỉ. Thông tin nhân sự khác (Họ tên, Phòng ban, Chức vụ) vui lòng liên hệ HR.", 12, 0xff7b8798, false);
         helperTv.setPadding(dp(2), dp(6), dp(2), dp(6));
         body.addView(helperTv);
@@ -3102,6 +3145,9 @@ public class EmployeeActivity extends AppCompatActivity {
             String e = emailEdit.getText() == null ? "" : emailEdit.getText().toString().trim();
             String ph = (phoneEdit.getText() == null ? "" : phoneEdit.getText().toString().trim()).replaceAll("[\\s().-]", "");
             String a = addressEdit.getText() == null ? "" : addressEdit.getText().toString().trim();
+            String rs = reasonEdit.getText() == null ? "" : reasonEdit.getText().toString().trim();
+            if (rs.isEmpty()) rs = "Cập nhật thông tin liên hệ cá nhân";
+            final String finalReason = rs;
             if (ph.startsWith("+84")) ph = "0" + ph.substring(3);
             final String normalizedPhone = ph;
 
@@ -3120,11 +3166,17 @@ public class EmployeeActivity extends AppCompatActivity {
                 addressEdit.requestFocus();
                 return;
             }
+            if (finalReason.length() > 1000) {
+                reasonEdit.setError("Lý do tối đa 1000 ký tự");
+                reasonEdit.requestFocus();
+                return;
+            }
 
             phoneEdit.setText(normalizedPhone);
             emailEdit.setEnabled(false);
             phoneEdit.setEnabled(false);
             addressEdit.setEnabled(false);
+            reasonEdit.setEnabled(false);
             saveBtn.setEnabled(false);
             notice.setTextColor(MUTED);
             notice.setText("Đang lưu thay đổi…");
@@ -3132,8 +3184,15 @@ public class EmployeeActivity extends AppCompatActivity {
             String token = session.token();
             executor.execute(() -> {
                 try {
-                    JSONObject updated = api.send("/api/me/profile", "PUT", token,
-                            json("email", e, "phone", normalizedPhone, "address", a));
+                    JSONObject currentDetail = api.get("/api/me/profile", token);
+                    String ver = currentDetail.optString("version", "");
+                    JSONObject payload = new JSONObject();
+                    payload.put("version", ver);
+                    payload.put("reason", finalReason);
+                    payload.put("phone", normalizedPhone);
+                    if (!e.isEmpty()) payload.put("email", e);
+                    if (!a.isEmpty()) payload.put("address", a);
+                    JSONObject updated = api.send("/api/me/profile", "PUT", token, payload);
                     runOnUiThread(() -> {
                         if (isDestroyed()) return;
                         writing = false;
@@ -3150,6 +3209,7 @@ public class EmployeeActivity extends AppCompatActivity {
                         emailEdit.setEnabled(true);
                         phoneEdit.setEnabled(true);
                         addressEdit.setEnabled(true);
+                        reasonEdit.setEnabled(true);
                         saveBtn.setEnabled(true);
                         notice.setTextColor(0xffdc2626);
                         if (error instanceof HrmApi.ApiException && ((HrmApi.ApiException) error).status == 401) {
@@ -3247,9 +3307,10 @@ public class EmployeeActivity extends AppCompatActivity {
             profileSubPage = "hub";
             render();
         });
-        LinearLayout container = column();
-        body.addView(container);
-        loadMyContractsAndDecisions(container);
+        LinearLayout contracts = card("Hợp đồng lao động");
+        LinearLayout decisions = card("Quyết định nhân sự đã duyệt");
+        loadMyContracts(contracts);
+        loadMyDecisions(decisions);
     }
 
     /**
@@ -3785,69 +3846,147 @@ public class EmployeeActivity extends AppCompatActivity {
         });
     }
 
-    private void loadMyContractsAndDecisions(LinearLayout docsContainer) {
-        docsContainer.removeAllViews();
-        docsContainer.addView(text("Đang tải hợp đồng và quyết định...", 13, MUTED, false));
-        int version = generation;
-        String token = session.token();
-        executor.execute(() -> {
-            JSONArray contractsArr = new JSONArray();
-            JSONArray decisionsArr = new JSONArray();
-            try {
-                JSONObject cRes = api.get("/api/me/contracts?page=0&size=20", token);
-                if (cRes.optJSONArray("content") != null) contractsArr = cRes.optJSONArray("content");
-            } catch (Exception ignored) {
+    private void showProfileContracts() {
+        profileSubPage = "contracts";
+        render();
+    }
+
+    private void loadMyContracts(LinearLayout section) {
+        LinearLayout results = column();
+        section.addView(results);
+        loadMyContractPage(results, profileContractPage);
+    }
+
+    private void loadMyContractPage(LinearLayout results, int pageIndex) {
+        results.removeAllViews();
+        results.addView(text("Đang tải hợp đồng…", 13, MUTED, false));
+        fetch("/api/me/contracts?page=" + pageIndex + "&size=" + PROFILE_CONTRACT_PAGE_SIZE, data -> {
+            JSONArray items = data.getJSONArray("items");
+            int totalPages = data.getInt("totalPages");
+            if (items.length() == 0 && pageIndex > 0 && pageIndex >= totalPages) {
+                profileContractPage = Math.max(0, totalPages - 1);
+                loadMyContractPage(results, profileContractPage);
+                return;
             }
-            try {
-                JSONObject dRes = api.get("/api/me/decisions?page=0&size=20", token);
-                if (dRes.optJSONArray("content") != null) decisionsArr = dRes.optJSONArray("content");
-            } catch (Exception ignored) {
+            profileContractPage = pageIndex;
+            results.removeAllViews();
+            results.addView(text(data.getLong("totalElements") + " hợp đồng", 12, MUTED, false));
+            if (items.length() == 0) {
+                results.addView(text("Chưa có dữ liệu hợp đồng lao động.", 13, MUTED, false));
             }
-            final JSONArray finalContracts = contractsArr != null ? contractsArr : new JSONArray();
-            final JSONArray finalDecisions = decisionsArr != null ? decisionsArr : new JSONArray();
-            runOnUiThread(() -> {
-                if (isDestroyed() || version != generation) return;
-                docsContainer.removeAllViews();
-                docsContainer.addView(text("Hợp đồng lao động (" + finalContracts.length() + ")", 13, BLUE, true));
-                if (finalContracts.length() == 0) {
-                    docsContainer.addView(text("Chưa có dữ liệu hợp đồng lao động.", 12, MUTED, false));
-                } else {
-                    for (int i = 0; i < finalContracts.length(); i++) {
-                        JSONObject c = finalContracts.optJSONObject(i);
-                        if (c == null) continue;
-                        LinearLayout cBox = column();
-                        cBox.setBackground(rounded(0xfff8fafc, 8));
-                        cBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-                        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
-                        cp.bottomMargin = dp(6);
-                        cBox.setLayoutParams(cp);
-                        cBox.addView(text(str(c, "contractNumber") + " · " + str(c, "typeName"), 13, INK, true));
-                        cBox.addView(text("Hiệu lực: " + str(c, "startDate") + " → " + (str(c, "endDate").isEmpty() ? "Không thời hạn" : str(c, "endDate")) + " (" + str(c, "status") + ")", 12, MUTED, false));
-                        docsContainer.addView(cBox);
-                    }
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject contract = items.getJSONObject(i);
+                LinearLayout row = personalDocumentRow(results);
+                row.addView(text(str(contract, "contractNumber") + " · " + str(contract, "typeName"), 14, INK, true));
+                row.addView(text(contractDateRange(contract, "startDate", "endDate") + " · "
+                        + contractStatusLabel(str(contract, "status")), 13, MUTED, false));
+                long contractId = contract.getLong("contractId");
+                button(row, "Xem chi tiết", false, () -> {
+                    profileContractId = contractId;
+                    profileSubPage = "contract_detail";
+                    render();
+                });
+            }
+            if (totalPages > 1) {
+                results.addView(text("Trang " + (pageIndex + 1) + " / " + totalPages, 12, MUTED, true));
+                if (pageIndex > 0) {
+                    button(results, "Trang trước", false, () -> loadMyContractPage(results, pageIndex - 1));
                 }
-                TextView decTitle = text("Quyết định nhân sự đã duyệt (" + finalDecisions.length() + ")", 13, BLUE, true);
-                decTitle.setPadding(0, dp(8), 0, 0);
-                docsContainer.addView(decTitle);
-                if (finalDecisions.length() == 0) {
-                    docsContainer.addView(text("Chưa có quyết định khen thưởng / kỷ luật nào.", 12, MUTED, false));
-                } else {
-                    for (int i = 0; i < finalDecisions.length(); i++) {
-                        JSONObject d = finalDecisions.optJSONObject(i);
-                        if (d == null) continue;
-                        LinearLayout dBox = column();
-                        dBox.setBackground(rounded(0xfff8fafc, 8));
-                        dBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-                        LinearLayout.LayoutParams dpLayout = new LinearLayout.LayoutParams(-1, -2);
-                        dpLayout.bottomMargin = dp(6);
-                        dBox.setLayoutParams(dpLayout);
-                        dBox.addView(text(str(d, "decisionNumber") + " · " + str(d, "decisionType"), 13, INK, true));
-                        dBox.addView(text(str(d, "content") + (str(d, "issuedDate").isEmpty() ? "" : (" (" + str(d, "issuedDate") + ")")), 12, MUTED, false));
-                        docsContainer.addView(dBox);
-                    }
+                if (pageIndex + 1 < totalPages) {
+                    button(results, "Trang sau", false, () -> loadMyContractPage(results, pageIndex + 1));
                 }
-            });
-        });
+            }
+        }, message -> documentLoadError(results, message, () -> loadMyContractPage(results, pageIndex)));
+    }
+
+    private void loadMyDecisions(LinearLayout section) {
+        LinearLayout results = column();
+        section.addView(results);
+        loadMyDecisionResults(results);
+    }
+
+    private void loadMyDecisionResults(LinearLayout results) {
+        results.removeAllViews();
+        results.addView(text("Đang tải quyết định…", 13, MUTED, false));
+        fetch("/api/me/decisions?page=0&size=20", data -> {
+            JSONArray items = data.getJSONArray("items");
+            results.removeAllViews();
+            if (items.length() == 0) {
+                results.addView(text("Chưa có quyết định nhân sự đã duyệt.", 13, MUTED, false));
+            }
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject decision = items.getJSONObject(i);
+                LinearLayout row = personalDocumentRow(results);
+                row.addView(text(str(decision, "decisionNumber") + " · " + str(decision, "decisionType"), 13, INK, true));
+                row.addView(text(str(decision, "content") + " · " + formatDateVi(str(decision, "issuedDate")), 12, MUTED, false));
+            }
+        }, message -> documentLoadError(results, message, () -> loadMyDecisionResults(results)));
+    }
+
+    private void profileContractDetailPage() {
+        addProfileSubHeader("Chi tiết hợp đồng", this::showProfileContracts);
+        LinearLayout details = card("Thông tin hợp đồng");
+        details.addView(text("Đang tải chi tiết…", 13, MUTED, false));
+        fetch("/api/me/contracts/" + profileContractId, data -> {
+            JSONObject contract = data.getJSONObject("contract");
+            JSONArray terms = data.getJSONArray("salaryTerms");
+            details.removeAllViews();
+            line(details, "Số hợp đồng", str(contract, "contractNumber"));
+            line(details, "Loại hợp đồng", str(contract, "typeName"));
+            line(details, "Ngày ký", formatDateVi(str(contract, "signedDate")));
+            line(details, "Hiệu lực", contractDateRange(contract, "startDate", "endDate"));
+            line(details, "Trạng thái", contractStatusLabel(str(contract, "status")));
+
+            LinearLayout salary = card("Mức lương theo hợp đồng");
+            if (terms.length() == 0) {
+                salary.addView(text("Chưa có mức lương được ghi nhận cho hợp đồng này.", 13, MUTED, false));
+            }
+            java.text.NumberFormat money = java.text.NumberFormat.getNumberInstance(new Locale("vi", "VN"));
+            money.setMaximumFractionDigits(4);
+            for (int i = 0; i < terms.length(); i++) {
+                JSONObject term = terms.getJSONObject(i);
+                String unit = str(term, "payBasis");
+                switch (unit) {
+                    case "THANG": unit = "tháng"; break;
+                    case "NGAY": unit = "ngày"; break;
+                    case "GIO": unit = "giờ"; break;
+                    default: break;
+                }
+                String amount = money.format(new java.math.BigDecimal(term.getString("baseSalary")));
+                line(salary, contractDateRange(term, "effectiveFrom", "effectiveTo"),
+                        amount + " ₫" + (unit.isEmpty() ? "" : " / " + unit));
+            }
+        }, message -> documentLoadError(details, message, this::render));
+    }
+
+    private LinearLayout personalDocumentRow(LinearLayout parent) {
+        LinearLayout row = column();
+        row.setBackground(rounded(0xfff8fafc, 8));
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(6);
+        parent.addView(row, params);
+        return row;
+    }
+
+    private void documentLoadError(LinearLayout panel, String message, Runnable retry) {
+        panel.removeAllViews();
+        panel.addView(text(message, 13, 0xffa32b32, false));
+        button(panel, "Thử lại", false, retry);
+    }
+
+    private String contractDateRange(JSONObject row, String fromField, String toField) {
+        String end = str(row, toField);
+        return formatDateVi(str(row, fromField)) + " → " + (end.isEmpty() ? "Không thời hạn" : formatDateVi(end));
+    }
+
+    private String contractStatusLabel(String status) {
+        switch (status) {
+            case "DA_KY": return "Đã ký";
+            case "DA_KET_THUC": return "Đã kết thúc";
+            case "DA_HUY": return "Đã hủy";
+            default: return status;
+        }
     }
 
     /**
@@ -3942,6 +4081,8 @@ public class EmployeeActivity extends AppCompatActivity {
             }
             android.webkit.WebView webView = new android.webkit.WebView(this);
             webView.getSettings().setJavaScriptEnabled(false);
+            webView.getSettings().setAllowFileAccess(false);
+            webView.getSettings().setAllowContentAccess(false);
             webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Bản in " + (payslipNumber.isEmpty() ? ("PS-" + payslipId) : payslipNumber))
@@ -4176,11 +4317,16 @@ public class EmployeeActivity extends AppCompatActivity {
         TextInputEditText phone = input(box, "Số điện thoại", str(p, "phone"), InputType.TYPE_CLASS_PHONE);
         TextInputEditText address = input(box, "Địa chỉ", str(p, "address"),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        TextInputEditText reason = input(box, "Lý do thay đổi", "Cập nhật thông tin liên hệ cá nhân",
+                InputType.TYPE_CLASS_TEXT);
         TextView notice = text("", 13, 0xffa32b32, false);
         box.addView(notice);
         dialog("Chỉnh sửa hồ sơ cá nhân", box, "Lưu thay đổi", d -> {
             if (writing) return;
             String e = value(email), ph = value(phone).replaceAll("[\\s().-]", ""), a = value(address);
+            String rs = value(reason);
+            if (rs.isEmpty()) rs = "Cập nhật thông tin liên hệ cá nhân";
+            final String finalReason = rs;
             if (ph.startsWith("+84")) ph = "0" + ph.substring(3);
             final String normalizedPhone = ph;
             if (e.length() > 254 || (!e.isEmpty() && !android.util.Patterns.EMAIL_ADDRESS.matcher(e).matches())) {
@@ -4193,7 +4339,7 @@ public class EmployeeActivity extends AppCompatActivity {
                 address.setError("Địa chỉ tối đa 500 ký tự"); address.requestFocus(); return;
             }
             phone.setText(normalizedPhone);
-            email.setEnabled(false); phone.setEnabled(false); address.setEnabled(false);
+            email.setEnabled(false); phone.setEnabled(false); address.setEnabled(false); reason.setEnabled(false);
             notice.setTextColor(MUTED);
             notice.setText("Đang lưu thay đổi…");
             writing = true;
@@ -4203,8 +4349,15 @@ public class EmployeeActivity extends AppCompatActivity {
             String token = session.token();
             executor.execute(() -> {
                 try {
-                    JSONObject updated = api.send("/api/me/profile", "PUT", token,
-                            json("email", e, "phone", normalizedPhone, "address", a));
+                    JSONObject currentDetail = api.get("/api/me/profile", token);
+                    String ver = currentDetail.optString("version", "");
+                    JSONObject payload = new JSONObject();
+                    payload.put("version", ver);
+                    payload.put("reason", finalReason);
+                    payload.put("phone", normalizedPhone);
+                    if (!e.isEmpty()) payload.put("email", e);
+                    if (!a.isEmpty()) payload.put("address", a);
+                    JSONObject updated = api.send("/api/me/profile", "PUT", token, payload);
                     runOnUiThread(() -> {
                         if (isDestroyed()) return;
                         writing = false;
@@ -4218,7 +4371,7 @@ public class EmployeeActivity extends AppCompatActivity {
                         if (isDestroyed()) return;
                         writing = false;
                         d.setCancelable(true);
-                        email.setEnabled(true); phone.setEnabled(true); address.setEnabled(true);
+                        email.setEnabled(true); phone.setEnabled(true); address.setEnabled(true); reason.setEnabled(true);
                         notice.setTextColor(0xffa32b32);
                         d.getButton(-1).setEnabled(true);
                         d.getButton(-2).setEnabled(true);
@@ -4271,6 +4424,705 @@ public class EmployeeActivity extends AppCompatActivity {
                 }
             });
         });
+    }
+
+    // =========================================================================
+    // DỰ ÁN CỦA TÔI (/api/me/projects) — DANH SÁCH & CHI TIẾT VẬN HÀNH
+    // =========================================================================
+
+    private void projects() {
+        button(body, "‹ Quay lại Trang chủ", false, () -> {
+            section = "home";
+            render();
+        });
+        title("Dự án của tôi", "Các dự án được phân công, tiến độ, đầu việc và mức phụ cấp hàng tháng.");
+
+        int version = generation;
+        ++pendingReads;
+        loading.setVisibility(View.VISIBLE);
+        String token = session.token();
+        executor.execute(() -> {
+            try {
+                JSONObject data = api.myProjects(token);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || version != generation) return;
+                    pendingReads = Math.max(0, pendingReads - 1);
+                    loading.setVisibility(pendingReads > 0 ? View.VISIBLE : View.GONE);
+                    JSONArray items = data.optJSONArray("items");
+                    if (items == null || items.length() == 0) {
+                        LinearLayout empty = card("Chưa có dự án");
+                        empty.addView(text("Bạn chưa được phân công vào dự án nào.", 14, MUTED, false));
+                        return;
+                    }
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject item = items.optJSONObject(i);
+                        if (item != null) renderProjectSummaryCard(item);
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed() || version != generation) return;
+                    pendingReads = Math.max(0, pendingReads - 1);
+                    loading.setVisibility(pendingReads > 0 ? View.VISIBLE : View.GONE);
+                    if (e instanceof HrmApi.ApiException && ((HrmApi.ApiException) e).status == 401) {
+                        session.clearSession();
+                        signOutLocal();
+                    } else {
+                        error(HrmApi.message(e));
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderProjectSummaryCard(JSONObject p) {
+        String code = str(p, "projectCode");
+        String name = str(p, "projectName");
+        String status = str(p, "status");
+        String role = str(p, "projectRole");
+        String joinedDate = str(p, "joinedDate");
+        String leftDate = str(p, "leftDate");
+        double allowance = p.optDouble("monthlyAllowance", 0);
+        int progress = Math.max(0, Math.min(100, p.optInt("progressPercent", 0)));
+        long myTaskCount = p.optLong("myTaskCount", 0);
+        long myPendingTaskCount = p.optLong("myPendingTaskCount", 0);
+
+        LinearLayout box = card(name + (code.isEmpty() ? "" : " (" + code + ")"));
+        badge(box, projectStatusLabel(status), projectStatusBadgeState(status));
+
+        line(box, "Vai trò của bạn", projectRoleLabel(role));
+        String joinRange = projectDate(joinedDate) + " → "
+                + (leftDate.isEmpty() ? "Đang tham gia" : projectDate(leftDate));
+        line(box, "Thời gian tham gia", joinRange);
+        line(box, "Phụ cấp dự án hàng tháng", projectMoney(allowance));
+
+        box.addView(text("Tiến độ hoàn thành: " + progress + "%", 12, BLUE, true));
+        projectProgressBar(box, progress);
+
+        if (myTaskCount > 0) {
+            box.addView(text("Đầu việc của bạn: " + myPendingTaskCount + " đang mở / " + myTaskCount + " tổng",
+                    12, MUTED, false));
+        }
+
+        button(box, "Xem chi tiết & Cập nhật tiến độ", true, () -> {
+            selectedProjectId = p.optLong("projectId", 0L);
+            selectedProjectCache = p;
+            section = "project-detail";
+            render();
+        });
+    }
+
+    private void projectDetail() {
+        button(body, "‹ Quay lại danh sách dự án", false, () -> {
+            section = "projects";
+            render();
+        });
+
+        if (selectedProjectId <= 0L) {
+            LinearLayout missing = card("Chưa chọn dự án");
+            missing.addView(text("Vui lòng chọn một dự án từ danh sách.", 14, MUTED, false));
+            return;
+        }
+
+        final long projectId = selectedProjectId;
+        int version = generation;
+        ++pendingReads;
+        loading.setVisibility(View.VISIBLE);
+        String token = session.token();
+
+        executor.execute(() -> {
+            try {
+                JSONObject projectsData = api.myProjects(token);
+                JSONObject project = selectedProjectCache;
+                JSONArray allProjects = projectsData.optJSONArray("items");
+                if (allProjects != null) {
+                    for (int i = 0; i < allProjects.length(); i++) {
+                        JSONObject candidate = allProjects.optJSONObject(i);
+                        if (candidate != null && candidate.optLong("projectId", 0L) == projectId) {
+                            project = candidate;
+                            break;
+                        }
+                    }
+                }
+                if (project == null) {
+                    throw new HrmApi.ApiException(404, "Không tìm thấy thông tin dự án này.");
+                }
+
+                JSONArray tasks = api.myProjectTasks(projectId, token).optJSONArray("items");
+                JSONArray reports = api.myProjectReports(projectId, token).optJSONArray("items");
+                JSONArray issues = api.myProjectIssues(projectId, token).optJSONArray("items");
+
+                final JSONObject resolvedProject = project;
+                final JSONArray resolvedTasks = tasks != null ? tasks : new JSONArray();
+                final JSONArray resolvedReports = reports != null ? reports : new JSONArray();
+                final JSONArray resolvedIssues = issues != null ? issues : new JSONArray();
+
+                runOnUiThread(() -> {
+                    if (isDestroyed() || version != generation) return;
+                    pendingReads = Math.max(0, pendingReads - 1);
+                    loading.setVisibility(pendingReads > 0 ? View.VISIBLE : View.GONE);
+                    selectedProjectCache = resolvedProject;
+                    renderProjectDetailContent(resolvedProject, resolvedTasks, resolvedReports, resolvedIssues);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed() || version != generation) return;
+                    pendingReads = Math.max(0, pendingReads - 1);
+                    loading.setVisibility(pendingReads > 0 ? View.VISIBLE : View.GONE);
+                    if (e instanceof HrmApi.ApiException && ((HrmApi.ApiException) e).status == 401) {
+                        session.clearSession();
+                        signOutLocal();
+                    } else {
+                        error(HrmApi.message(e));
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderProjectDetailContent(
+            JSONObject p, JSONArray tasks, JSONArray reports, JSONArray issues) {
+        long projectId = p.optLong("projectId", selectedProjectId);
+        String code = str(p, "projectCode");
+        String name = str(p, "projectName");
+        String desc = str(p, "description");
+        String status = str(p, "status");
+        String priority = str(p, "priority");
+        String role = str(p, "projectRole");
+        String startDate = str(p, "startDate");
+        String endDate = str(p, "endDate");
+        String joinedDate = str(p, "joinedDate");
+        String leftDate = str(p, "leftDate");
+        double allowance = p.optDouble("monthlyAllowance", 0);
+        int progress = Math.max(0, Math.min(100, p.optInt("progressPercent", 0)));
+
+        title(name, (code.isEmpty() ? "" : code + " · ") + "Ưu tiên: " + projectPriorityLabel(priority));
+
+        // 1. Thẻ thông tin tổng quan & thành viên cùng dự án
+        LinearLayout overview = card("Thông tin tổng quan dự án");
+        badge(overview, projectStatusLabel(status), projectStatusBadgeState(status));
+        if (!desc.isEmpty()) {
+            line(overview, "Mô tả dự án", desc);
+        }
+        overview.addView(text("Tiến độ tổng dự án: " + progress + "%", 13, BLUE, true));
+        projectProgressBar(overview, progress);
+        line(overview, "Thời gian triển khai",
+                projectDate(startDate) + " → " + (endDate.isEmpty() ? "Chưa xác định" : projectDate(endDate)));
+        line(overview, "Vai trò & thời gian tham gia của bạn",
+                projectRoleLabel(role) + " · Từ " + projectDate(joinedDate)
+                        + (leftDate.isEmpty() ? " (Đang tham gia)" : " → " + projectDate(leftDate)));
+        line(overview, "Phụ cấp dự án hàng tháng của bạn", projectMoney(allowance));
+
+        JSONArray teammates = p.optJSONArray("teammates");
+        overview.addView(text("Thành viên cùng dự án (" + (teammates != null ? teammates.length() : 0) + ")",
+                13, INK, true));
+        if (teammates == null || teammates.length() == 0) {
+            overview.addView(text("Chưa có thông tin thành viên.", 13, MUTED, false));
+        } else {
+            for (int i = 0; i < teammates.length(); i++) {
+                JSONObject tm = teammates.optJSONObject(i);
+                if (tm == null) continue;
+                boolean active = tm.optBoolean("active", str(tm, "leftDate").isEmpty());
+                String dept = str(tm, "departmentName");
+                String rowText = str(tm, "fullName") + " (" + str(tm, "employeeCode") + ") · "
+                        + projectRoleLabel(str(tm, "projectRole"))
+                        + (dept.isEmpty() ? "" : " · " + dept)
+                        + (active ? "" : " · Đã rời");
+                TextView tv = text("• " + rowText, 13, active ? INK : MUTED, false);
+                ((LinearLayout.LayoutParams) tv.getLayoutParams()).bottomMargin = dp(4);
+                overview.addView(tv);
+            }
+        }
+
+        // 2. Hai nút thao tác nhanh nổi bật
+        LinearLayout actions = card("Báo cáo & Phản hồi nhanh");
+        actions.addView(text("Cập nhật tiến độ định kỳ hoặc báo cáo sự cố để Trưởng dự án & HR xử lý kịp thời.",
+                12, MUTED, false));
+        button(actions, "Gửi báo cáo tiến độ", true, () -> openProjectReportDialog(projectId, progress));
+        MaterialButton issueBtn = button(actions, "Báo cáo phát sinh / Rủi ro", false,
+                () -> openProjectIssueDialog(projectId));
+        issueBtn.setStrokeWidth(dp(1));
+        issueBtn.setStrokeColor(android.content.res.ColorStateList.valueOf(0xffb91c1c));
+        issueBtn.setTextColor(0xffb91c1c);
+
+        // 3. Khu vực "Công việc của tôi" (Tasks)
+        LinearLayout tasksCard = card("Công việc của tôi (" + tasks.length() + ")");
+        if (tasks.length() == 0) {
+            tasksCard.addView(text("Bạn chưa được giao đầu việc nào trong dự án này.", 13, MUTED, false));
+        } else {
+            tasksCard.addView(text("Chạm vào đầu việc để cập nhật trạng thái và dán link sản phẩm bàn giao.",
+                    12, MUTED, false));
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task == null) continue;
+                renderProjectTaskItem(tasksCard, projectId, task);
+            }
+        }
+
+        // 4. Báo cáo tiến độ gần nhất của dự án
+        LinearLayout reportsCard = card("Báo cáo tiến độ gần nhất (" + reports.length() + ")");
+        if (reports.length() == 0) {
+            reportsCard.addView(text("Chưa có báo cáo tiến độ nào cho dự án này.", 13, MUTED, false));
+        } else {
+            int limit = Math.min(reports.length(), 15);
+            for (int i = 0; i < limit; i++) {
+                JSONObject r = reports.optJSONObject(i);
+                if (r == null) continue;
+                renderProjectReportItem(reportsCard, r);
+            }
+        }
+
+        // 5. Vấn đề phát sinh & Rủi ro của dự án
+        LinearLayout issuesCard = card("Vấn đề phát sinh & Rủi ro (" + issues.length() + ")");
+        if (issues.length() == 0) {
+            issuesCard.addView(text("Hiện chưa có vấn đề phát sinh hoặc rủi ro nào được ghi nhận.",
+                    13, MUTED, false));
+        } else {
+            for (int i = 0; i < issues.length(); i++) {
+                JSONObject issue = issues.optJSONObject(i);
+                if (issue == null) continue;
+                renderProjectIssueItem(issuesCard, issue);
+            }
+        }
+    }
+
+    private void renderProjectTaskItem(LinearLayout parent, long projectId, JSONObject task) {
+        String title = str(task, "title");
+        String desc = str(task, "description");
+        String taskStatus = str(task, "status");
+        String priority = str(task, "priority");
+        String dueDate = str(task, "dueDate");
+        String deliverableUrl = str(task, "deliverableUrl");
+        boolean overdue = !dueDate.isEmpty() && !"HOAN_THANH".equals(taskStatus)
+                && dueDate.compareTo(today().toString()) < 0;
+
+        LinearLayout itemBox = column();
+        itemBox.setBackground(rounded(overdue ? 0xfffff4f4 : 0xfff5f8fc, 10));
+        itemBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        itemBox.setLayoutParams(lp);
+
+        itemBox.addView(text(title, 14, INK, true));
+        badge(itemBox, projectTaskStatusLabel(taskStatus) + " · Ưu tiên " + projectPriorityLabel(priority),
+                projectTaskBadgeState(taskStatus));
+        if (!desc.isEmpty()) {
+            itemBox.addView(text(desc, 12, MUTED, false));
+        }
+        if (!dueDate.isEmpty()) {
+            itemBox.addView(text("Hạn chót: " + projectDate(dueDate) + (overdue ? " (Quá hạn)" : ""),
+                    12, overdue ? 0xffb91c1c : MUTED, overdue));
+        }
+        if (!deliverableUrl.isEmpty()) {
+            itemBox.addView(text("Sản phẩm bàn giao: " + deliverableUrl, 12, BLUE, false));
+        }
+        itemBox.setOnClickListener(v -> {
+            if (!writing) openTaskStatusDialog(projectId, task);
+        });
+        button(itemBox, "Cập nhật trạng thái & bàn giao", false, () -> openTaskStatusDialog(projectId, task));
+        parent.addView(itemBox);
+    }
+
+    private void renderProjectReportItem(LinearLayout parent, JSONObject r) {
+        LinearLayout itemBox = column();
+        itemBox.setBackground(rounded(0xfff5f8fc, 10));
+        itemBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        itemBox.setLayoutParams(lp);
+
+        String header = str(r, "reporterName") + " (" + str(r, "reporterCode") + ") · "
+                + projectDate(str(r, "reportDate"));
+        itemBox.addView(text(header, 13, INK, true));
+        badge(itemBox, "Tiến độ báo cáo: " + r.optInt("progressPercent", 0) + "%", "DA_XAC_NHAN");
+        itemBox.addView(text("Đã thực hiện: " + str(r, "workDone"), 13, INK, false));
+
+        String nextPlan = str(r, "nextPlan");
+        if (!nextPlan.isEmpty()) {
+            itemBox.addView(text("Kế hoạch tiếp: " + nextPlan, 12, MUTED, false));
+        }
+        String blockers = str(r, "blockers");
+        if (!blockers.isEmpty()) {
+            TextView blk = text("Khó khăn / vướng mắc: " + blockers, 12, 0xffa32b32, true);
+            blk.setBackground(rounded(0xffffefef, 6));
+            blk.setPadding(dp(8), dp(6), dp(8), dp(6));
+            itemBox.addView(blk);
+        }
+        parent.addView(itemBox);
+    }
+
+    private void renderProjectIssueItem(LinearLayout parent, JSONObject issue) {
+        String severity = str(issue, "severity");
+        String issueStatus = str(issue, "status");
+        String issueType = str(issue, "issueType");
+
+        LinearLayout itemBox = column();
+        itemBox.setBackground(rounded("NGHIEM_TRONG".equals(severity) && !"DA_GIAI_QUYET".equals(issueStatus)
+                ? 0xfffff1f2 : 0xfff5f8fc, 10));
+        itemBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        itemBox.setLayoutParams(lp);
+
+        itemBox.addView(text(str(issue, "title"), 14, INK, true));
+        badge(itemBox,
+                projectIssueTypeLabel(issueType) + " · Mức " + projectIssueSeverityLabel(severity)
+                        + " · " + projectIssueStatusLabel(issueStatus),
+                projectIssueBadgeState(severity, issueStatus));
+
+        String desc = str(issue, "description");
+        if (!desc.isEmpty()) {
+            itemBox.addView(text(desc, 12, INK, false));
+        }
+        String reporter = str(issue, "reportedByName");
+        String assignee = str(issue, "assigneeName");
+        itemBox.addView(text("Báo cáo: " + (reporter.isEmpty() ? "—" : reporter)
+                + (assignee.isEmpty() ? "" : " · Phụ trách xử lý: " + assignee), 12, MUTED, false));
+
+        String resolution = str(issue, "resolutionNote");
+        if (!resolution.isEmpty()) {
+            itemBox.addView(text("Hướng xử lý: " + resolution, 12, 0xff137957, true));
+        }
+        parent.addView(itemBox);
+    }
+
+    private void openTaskStatusDialog(long projectId, JSONObject task) {
+        long taskId = task.optLong("taskId", 0L);
+        String currentStatus = str(task, "status");
+        String currentUrl = str(task, "deliverableUrl");
+
+        LinearLayout box = form();
+        box.addView(text(str(task, "title"), 15, INK, true));
+        String desc = str(task, "description");
+        if (!desc.isEmpty()) {
+            box.addView(text(desc, 12, MUTED, false));
+        }
+        box.addView(text("Chọn trạng thái công việc", 12, MUTED, true));
+
+        final String[] statusCodes = "HOAN_THANH".equals(currentStatus)
+                ? new String[] { "CAN_LAM", "DANG_LAM", "CHO_DUYET", "HOAN_THANH" }
+                : new String[] { "CAN_LAM", "DANG_LAM", "CHO_DUYET" };
+        final String[] statusLabels = "HOAN_THANH".equals(currentStatus)
+                ? new String[] { "Cần làm", "Đang làm", "Chờ duyệt", "Hoàn thành" }
+                : new String[] { "Cần làm", "Đang làm", "Chờ duyệt (gửi nghiệm thu)" };
+
+        RadioGroup statusGroup = new RadioGroup(this);
+        statusGroup.setOrientation(RadioGroup.VERTICAL);
+        for (int i = 0; i < statusCodes.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(statusLabels[i]);
+            rb.setTag(statusCodes[i]);
+            rb.setTextColor(INK);
+            statusGroup.addView(rb);
+            if (statusCodes[i].equals(currentStatus)) {
+                statusGroup.check(rb.getId());
+            }
+        }
+        if (statusGroup.getCheckedRadioButtonId() == -1 && statusGroup.getChildCount() > 0) {
+            statusGroup.check(statusGroup.getChildAt(0).getId());
+        }
+        box.addView(statusGroup);
+
+        TextInputEditText urlInput = input(box, "Link sản phẩm bàn giao (tùy chọn)", currentUrl,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        TextView notice = text("", 12, 0xffa32b32, false);
+        box.addView(notice);
+
+        dialog("Cập nhật công việc", box, "Lưu cập nhật", d -> {
+            int checkedId = statusGroup.getCheckedRadioButtonId();
+            View checkedView = statusGroup.findViewById(checkedId);
+            if (checkedView == null || checkedView.getTag() == null) {
+                notice.setText("Vui lòng chọn trạng thái đầu việc.");
+                return;
+            }
+            String chosenStatus = String.valueOf(checkedView.getTag());
+            String url = value(urlInput);
+            if (url.length() > 500) {
+                urlInput.setError("Đường dẫn tối đa 500 ký tự.");
+                urlInput.requestFocus();
+                return;
+            }
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("status", chosenStatus);
+                payload.put("deliverableUrl", url.isEmpty() ? JSONObject.NULL : url);
+            } catch (JSONException ignored) {
+            }
+            submitProjectAction(d, notice, "Đã cập nhật trạng thái công việc.",
+                    () -> api.updateMyProjectTaskStatus(projectId, taskId, session.token(), payload));
+        });
+    }
+
+    private void openProjectReportDialog(long projectId, int currentProgress) {
+        LinearLayout box = form();
+        TextInputEditText progressInput = input(box, "Tiến độ hoàn thành mới (0–100%)",
+                String.valueOf(currentProgress), InputType.TYPE_CLASS_NUMBER);
+        TextInputEditText workDoneInput = input(box, "Công việc đã làm *", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        TextInputEditText nextPlanInput = input(box, "Kế hoạch tiếp theo", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        TextInputEditText blockersInput = input(box, "Khó khăn / Vướng mắc", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        TextView notice = text("", 12, 0xffa32b32, false);
+        box.addView(notice);
+
+        dialog("Gửi báo cáo tiến độ", box, "Gửi báo cáo", d -> {
+            notice.setText("");
+            String rawPct = value(progressInput);
+            int pct;
+            try {
+                pct = Integer.parseInt(rawPct);
+            } catch (Exception ex) {
+                progressInput.setError("Nhập số nguyên từ 0 đến 100.");
+                progressInput.requestFocus();
+                return;
+            }
+            if (pct < 0 || pct > 100) {
+                progressInput.setError("Tiến độ phải nằm trong khoảng 0 đến 100%.");
+                progressInput.requestFocus();
+                return;
+            }
+            String workDone = value(workDoneInput);
+            if (workDone.isEmpty()) {
+                workDoneInput.setError("Vui lòng nhập công việc đã làm.");
+                workDoneInput.requestFocus();
+                return;
+            }
+            String nextPlan = value(nextPlanInput);
+            String blockers = value(blockersInput);
+
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("reportDate", today().toString());
+                payload.put("progressPercent", pct);
+                payload.put("workDone", workDone);
+                if (!nextPlan.isEmpty()) payload.put("nextPlan", nextPlan);
+                if (!blockers.isEmpty()) payload.put("blockers", blockers);
+            } catch (JSONException ignored) {
+            }
+            submitProjectAction(d, notice, "Đã gửi báo cáo tiến độ dự án.",
+                    () -> api.createMyProjectReport(projectId, session.token(), payload));
+        });
+    }
+
+    private void openProjectIssueDialog(long projectId) {
+        LinearLayout box = form();
+        TextInputEditText titleInput = input(box, "Tiêu đề phát sinh / rủi ro *", "", InputType.TYPE_CLASS_TEXT);
+        TextInputEditText descInput = input(box, "Mô tả chi tiết", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+
+        box.addView(text("Phân loại", 12, MUTED, true));
+        RadioGroup typeGroup = new RadioGroup(this);
+        typeGroup.setOrientation(RadioGroup.HORIZONTAL);
+        String[] typeCodes = { "PHAT_SINH", "RUI_RO" };
+        String[] typeLabels = { "Vấn đề phát sinh", "Rủi ro" };
+        for (int i = 0; i < typeCodes.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(typeLabels[i]);
+            rb.setTag(typeCodes[i]);
+            rb.setTextColor(INK);
+            typeGroup.addView(rb);
+            if (i == 0) typeGroup.check(rb.getId());
+        }
+        box.addView(typeGroup);
+
+        box.addView(text("Mức độ nghiêm trọng", 12, MUTED, true));
+        RadioGroup sevGroup = new RadioGroup(this);
+        sevGroup.setOrientation(RadioGroup.VERTICAL);
+        String[] sevCodes = { "THAP", "TRUNG_BINH", "CAO", "NGHIEM_TRONG" };
+        String[] sevLabels = { "Thấp", "Trung bình", "Cao", "Nghiêm trọng" };
+        for (int i = 0; i < sevCodes.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(sevLabels[i]);
+            rb.setTag(sevCodes[i]);
+            rb.setTextColor("NGHIEM_TRONG".equals(sevCodes[i]) ? 0xffb91c1c : INK);
+            sevGroup.addView(rb);
+            if ("TRUNG_BINH".equals(sevCodes[i])) sevGroup.check(rb.getId());
+        }
+        box.addView(sevGroup);
+
+        TextView notice = text("", 12, 0xffa32b32, false);
+        box.addView(notice);
+
+        dialog("Báo cáo phát sinh / Rủi ro", box, "Gửi báo cáo", d -> {
+            notice.setText("");
+            String issueTitle = value(titleInput);
+            if (issueTitle.isEmpty()) {
+                titleInput.setError("Vui lòng nhập tiêu đề sự cố hoặc rủi ro.");
+                titleInput.requestFocus();
+                return;
+            }
+            View typeBtn = typeGroup.findViewById(typeGroup.getCheckedRadioButtonId());
+            View sevBtn = sevGroup.findViewById(sevGroup.getCheckedRadioButtonId());
+            String issueType = typeBtn != null && typeBtn.getTag() != null
+                    ? String.valueOf(typeBtn.getTag()) : "PHAT_SINH";
+            String severity = sevBtn != null && sevBtn.getTag() != null
+                    ? String.valueOf(sevBtn.getTag()) : "TRUNG_BINH";
+            String desc = value(descInput);
+
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("title", issueTitle);
+                if (!desc.isEmpty()) payload.put("description", desc);
+                payload.put("issueType", issueType);
+                payload.put("severity", severity);
+            } catch (JSONException ignored) {
+            }
+            submitProjectAction(d, notice, "Đã gửi báo cáo phát sinh / rủi ro cho Trưởng dự án và HR.",
+                    () -> api.createMyProjectIssue(projectId, session.token(), payload));
+        });
+    }
+
+    private void submitProjectAction(
+            androidx.appcompat.app.AlertDialog dialogRef,
+            TextView notice,
+            String successToast,
+            Work work) {
+        if (writing) return;
+        writing = true;
+        loading.setVisibility(View.VISIBLE);
+        navigation.setEnabled(false);
+        dialogRef.setCancelable(false);
+        dialogRef.getButton(-1).setEnabled(false);
+        dialogRef.getButton(-2).setEnabled(false);
+        notice.setTextColor(MUTED);
+        notice.setText("Đang gửi dữ liệu…");
+
+        executor.execute(() -> {
+            try {
+                work.run();
+                if (api != null) api.clearCache();
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    writing = false;
+                    loading.setVisibility(View.GONE);
+                    navigation.setEnabled(true);
+                    dialogRef.dismiss();
+                    toast(successToast);
+                    render();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    writing = false;
+                    loading.setVisibility(View.GONE);
+                    navigation.setEnabled(true);
+                    dialogRef.setCancelable(true);
+                    dialogRef.getButton(-1).setEnabled(true);
+                    dialogRef.getButton(-2).setEnabled(true);
+                    if (e instanceof HrmApi.ApiException && ((HrmApi.ApiException) e).status == 401) {
+                        dialogRef.dismiss();
+                        session.clearSession();
+                        signOutLocal();
+                        return;
+                    }
+                    notice.setTextColor(0xffa32b32);
+                    notice.setText(HrmApi.message(e));
+                });
+            }
+        });
+    }
+
+    private void projectProgressBar(LinearLayout box, int progress) {
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(Math.max(0, Math.min(100, progress)));
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffdce7f3));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(10));
+        lp.bottomMargin = dp(10);
+        bar.setLayoutParams(lp);
+        box.addView(bar);
+    }
+
+    private String projectStatusLabel(String status) {
+        switch (status) {
+            case "DANG_THUC_HIEN": return "Đang thực hiện";
+            case "CHUAN_BI": return "Chuẩn bị";
+            case "HOAN_THANH": return "Hoàn thành";
+            default: return status.isEmpty() ? "—" : status;
+        }
+    }
+
+    private String projectStatusBadgeState(String status) {
+        if ("CHUAN_BI".equals(status)) return "CHO_DUYET";
+        return "DA_XAC_NHAN";
+    }
+
+    private String projectRoleLabel(String role) {
+        if ("TRUONG_DU_AN".equals(role)) return "Trưởng dự án";
+        if ("THANH_VIEN".equals(role)) return "Thành viên";
+        return role.isEmpty() ? "Thành viên" : role;
+    }
+
+    private String projectPriorityLabel(String priority) {
+        switch (priority) {
+            case "THAP": return "Thấp";
+            case "CAO": return "Cao";
+            case "KHAN_CAP": return "Khẩn cấp";
+            default: return "Trung bình";
+        }
+    }
+
+    private String projectTaskStatusLabel(String status) {
+        switch (status) {
+            case "CAN_LAM": return "Cần làm";
+            case "DANG_LAM": return "Đang làm";
+            case "CHO_DUYET": return "Chờ duyệt";
+            case "HOAN_THANH": return "Hoàn thành";
+            default: return status.isEmpty() ? "—" : status;
+        }
+    }
+
+    private String projectTaskBadgeState(String status) {
+        if ("HOAN_THANH".equals(status)) return "DA_XAC_NHAN";
+        if ("CAN_LAM".equals(status)) return "CHUA_XAC_NHAN";
+        return "CHO_DUYET";
+    }
+
+    private String projectIssueTypeLabel(String type) {
+        return "RUI_RO".equals(type) ? "Rủi ro" : "Vấn đề phát sinh";
+    }
+
+    private String projectIssueSeverityLabel(String sev) {
+        switch (sev) {
+            case "THAP": return "Thấp";
+            case "CAO": return "Cao";
+            case "NGHIEM_TRONG": return "Nghiêm trọng";
+            default: return "Trung bình";
+        }
+    }
+
+    private String projectIssueStatusLabel(String status) {
+        switch (status) {
+            case "DANG_XU_LY": return "Đang xử lý";
+            case "DA_GIAI_QUYET": return "Đã giải quyết";
+            default: return "Đang mở";
+        }
+    }
+
+    private String projectIssueBadgeState(String severity, String status) {
+        if ("DA_GIAI_QUYET".equals(status)) return "DA_XAC_NHAN";
+        if ("NGHIEM_TRONG".equals(severity) || "CAO".equals(severity)) return "TU_CHOI";
+        return "DANG_XU_LY";
+    }
+
+    private String projectDate(String raw) {
+        if (raw == null || raw.isEmpty()) return "—";
+        try {
+            return LocalDate.parse(raw.length() >= 10 ? raw.substring(0, 10) : raw)
+                    .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        } catch (Exception ex) {
+            return raw;
+        }
+    }
+
+    private String projectMoney(double amount) {
+        java.text.NumberFormat fmt = java.text.NumberFormat.getIntegerInstance(new Locale("vi", "VN"));
+        return fmt.format(Math.round(amount)) + " đ";
     }
 
     private void signOutLocal() {

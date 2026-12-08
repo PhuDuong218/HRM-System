@@ -17,16 +17,26 @@ import com.hrm.model.LeaveType;
 import com.hrm.repository.LeaveTypeRepository;
 import com.hrm.util.PagingUtils;
 
+/**
+ * Service quản lý danh mục loại nghỉ phép: thêm mới, cập nhật, ngừng sử dụng (xóa mềm),
+ * phân trang và tìm kiếm theo từ khóa hoặc trạng thái hoạt động.
+ * @Service đánh dấu đây là Spring bean tầng dịch vụ nghiệp vụ.
+ */
 @Service
 public class LeaveTypeService {
 
     private final LeaveTypeRepository leaveTypeRepository;
 
+    /** Khởi tạo service với LeaveTypeRepository để truy xuất bảng loại nghỉ phép. */
     public LeaveTypeService(LeaveTypeRepository leaveTypeRepository) {
         this.leaveTypeRepository = leaveTypeRepository;
     }
 
     // 1. Lấy danh sách loại nghỉ có phân trang
+    /**
+     * Lấy danh sách loại nghỉ phép có phân trang, sắp xếp mới nhất theo leaveTypeId.
+     * @Transactional(readOnly = true) tối ưu truy vấn chỉ đọc và trả về Page<LeaveTypeDTO>.
+     */
     @Transactional(readOnly = true)
     public Page<LeaveTypeDTO> getLeaveTypesPage(int page, int size) {
 
@@ -43,17 +53,26 @@ public class LeaveTypeService {
     }
 
     // 2. Lấy loại nghỉ theo ID
+    /**
+     * Lấy chi tiết một loại nghỉ phép theo ID; trả về LeaveTypeDTO hoặc ném ResourceNotFoundException nếu không tồn tại.
+     */
     @Transactional(readOnly = true)
     public LeaveTypeDTO getLeaveTypeById(Long id) {
         return toDTO(findRequired(id));
     }
 
     // 3. Thêm loại nghỉ
+    /**
+     * Tạo mới loại nghỉ phép vào danh mục.
+     * Đầu vào: LeaveTypeRequestDTO; @Transactional đảm bảo lưu dữ liệu nhất quán.
+     * Xử lý & Kết quả: Kiểm tra trùng mã loại nghỉ, gán mặc định kích hoạt nếu trống và trả về DTO đã lưu.
+     */
     @Transactional
     public LeaveTypeDTO addLeaveType(LeaveTypeRequestDTO request) {
 
         String code = request.getTypeCode().trim();
 
+        // Chặn tạo trùng mã loại nghỉ đã có trong hệ thống
         if (leaveTypeRepository.existsByTypeCode(code)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
@@ -79,6 +98,11 @@ public class LeaveTypeService {
     }
 
     // 4. Cập nhật loại nghỉ
+    /**
+     * Cập nhật tên loại nghỉ và trạng thái kích hoạt theo ID.
+     * Đầu vào: ID loại nghỉ và LeaveTypeRequestDTO; @Transactional đảm bảo giao dịch cập nhật an toàn.
+     * Xử lý & Kết quả: Chặn sửa mã loại nghỉ và chế độ hưởng lương (isPaid), lưu thay đổi và trả về DTO.
+     */
     @Transactional
     public LeaveTypeDTO updateLeaveType(
             Long id,
@@ -88,6 +112,7 @@ public class LeaveTypeService {
 
         String code = request.getTypeCode().trim();
 
+        // Không cho phép đổi mã loại nghỉ sau khi đã phát sinh dữ liệu
         if (!leaveType.getTypeCode().equals(code)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -95,6 +120,7 @@ public class LeaveTypeService {
             );
         }
 
+        // Không cho phép thay đổi tính chất hưởng lương nhằm bảo toàn lịch sử tính lương/phép
         if (!java.util.Objects.equals(
                 leaveType.getIsPaid(),
                 request.getIsPaid())) {
@@ -117,6 +143,9 @@ public class LeaveTypeService {
     }
 
     // 5. Ngừng sử dụng loại nghỉ (không xóa khỏi database)
+    /**
+     * Ngừng sử dụng loại nghỉ (xóa mềm bằng cách đặt isActive = false) để giữ nguyên lịch sử đơn cũ.
+     */
     @Transactional
     public void deleteLeaveType(Long id) {
 
@@ -129,6 +158,9 @@ public class LeaveTypeService {
     }
 
     // 6. Tìm loại nghỉ theo ID
+    /**
+     * Tìm thực thể LeaveType theo ID; ném ResourceNotFoundException nếu không tìm thấy.
+     */
     private LeaveType findRequired(Long id) {
 
         return leaveTypeRepository.findById(id)
@@ -138,6 +170,9 @@ public class LeaveTypeService {
     }
 
     // 7. Chuyển Entity thành DTO
+    /**
+     * Ánh xạ entity LeaveType sang LeaveTypeDTO trả về cho client.
+     */
     private LeaveTypeDTO toDTO(LeaveType leaveType) {
 
         return new LeaveTypeDTO(
@@ -149,6 +184,10 @@ public class LeaveTypeService {
         );
     }
 
+    /**
+     * Tìm kiếm loại nghỉ theo từ khóa (mã/tên loại nghỉ) và trạng thái kích hoạt có phân trang.
+     * Nếu không truyền bộ lọc thì tái sử dụng getLeaveTypesPage; @Transactional(readOnly = true) cho truy vấn đọc.
+     */
     @Transactional(readOnly = true)
     public Page<LeaveTypeDTO> searchLeaveTypes(String keyword, Boolean active, int page, int size) {
         if ((keyword == null || keyword.isBlank()) && active == null) return getLeaveTypesPage(page, size);

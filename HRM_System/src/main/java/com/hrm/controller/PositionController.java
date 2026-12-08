@@ -30,6 +30,10 @@ import com.hrm.service.PositionService;
 
 import jakarta.validation.Valid;
 
+/**
+ * Controller REST quản lý danh mục chức vụ (Position) trong hệ thống HRM.
+ * Ánh xạ đường dẫn gốc {@code /positions}; {@code @RestController} phục vụ các API xem, tìm kiếm, tạo, cập nhật và vô hiệu hóa chức vụ.
+ */
 @RestController
 @RequestMapping("/positions")
 public class PositionController {
@@ -38,6 +42,9 @@ public class PositionController {
     private final DepartmentHeadAccessService access;
     private final CatalogAuditService catalog;
 
+    /**
+     * Khởi tạo controller chức vụ với {@code PositionService}, {@code DepartmentHeadAccessService} và {@code CatalogAuditService} ghi nhận audit danh mục.
+     */
     public PositionController(
             PositionService positionService,
             DepartmentHeadAccessService access,
@@ -48,6 +55,11 @@ public class PositionController {
         this.catalog = catalog;
     }
 
+    /**
+     * Chức năng: Lấy toàn bộ danh sách chức vụ không phân trang ({@code GET /positions} khi không truyền tham số tìm kiếm/phân trang).
+     * Đầu vào / Phân quyền: {@code @PreAuthorize} yêu cầu quyền {@code position.view} hoặc {@code POSITION_MANAGE}.
+     * Xử lý & Kết quả: Gọi {@code positionService.getAllPositions()} trả về danh sách {@code List<PositionDTO>}.
+     */
     // 1. Lay danh sach chuc vu
     @GetMapping(params = {
             "!page", "!size", "!keyword", "!active"
@@ -57,6 +69,11 @@ public class PositionController {
         return positionService.getAllPositions();
     }
 
+    /**
+     * Chức năng: Tìm kiếm và phân trang danh mục chức vụ ({@code GET /positions} hoặc {@code GET /positions/search}).
+     * Đầu vào / Phân quyền: {@code @RequestParam} ({@code page}, {@code size}, {@code keyword}, {@code active}), {@code Principal} người dùng; {@code @PreAuthorize} yêu cầu quyền {@code position.view} hoặc {@code POSITION_MANAGE}.
+     * Xử lý & Kết quả: Kiểm tra tài khoản thực hiện qua {@code actorAccountId(principal)} rồi gọi {@code positionService.searchPositions(...)} trả về {@code Page<PositionDTO>}.
+     */
     // 2. Tim kiem va phan trang
     @GetMapping({ "", "/search" })
     @PreAuthorize("hasAnyAuthority('position.view','POSITION_MANAGE')")
@@ -73,6 +90,11 @@ public class PositionController {
                 keyword, active, page, size);
     }
 
+    /**
+     * Chức năng: Xem thông tin chi tiết của một chức vụ theo ID ({@code GET /positions/{id}}).
+     * Đầu vào / Phân quyền: {@code @PathVariable id} là mã chức vụ; {@code @PreAuthorize} yêu cầu quyền {@code position.view} hoặc {@code POSITION_MANAGE}.
+     * Xử lý & Kết quả: Gọi {@code positionService.getPositionById(id)} trả về {@code PositionDTO}.
+     */
     // 3. Xem chi tiet chuc vu
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('position.view','POSITION_MANAGE')")
@@ -82,6 +104,11 @@ public class PositionController {
         return positionService.getPositionById(id);
     }
 
+    /**
+     * Chức năng: Tạo mới một chức vụ và tự động ghi nhật ký audit ({@code POST /positions}, mã trạng thái {@code 201 Created}).
+     * Đầu vào / Phân quyền: {@code @Valid @RequestBody requestDTO} để kiểm tra dữ liệu đầu vào; {@code @PreAuthorize} yêu cầu quyền {@code position.create} hoặc {@code POSITION_MANAGE}.
+     * Xử lý & Kết quả: Gọi {@code catalog.createPosition(...)} kèm ID tài khoản hiện tại để lưu chức vụ, ghi audit và trả về {@code PositionDTO}.
+     */
     // 4. Tao chuc vu va ghi audit
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -94,6 +121,11 @@ public class PositionController {
                 currentActorAccountId());
     }
 
+    /**
+     * Chức năng: Cập nhật thông tin chức vụ theo ID và ghi nhật ký audit ({@code PUT /positions/{id}}).
+     * Đầu vào / Phân quyền: {@code @PathVariable id} và {@code @Valid @RequestBody requestDTO}; {@code @PreAuthorize} yêu cầu quyền {@code position.update} hoặc {@code POSITION_MANAGE}.
+     * Xử lý & Kết quả: Gọi {@code catalog.updatePosition(...)} kèm ID tài khoản hiện tại để cập nhật, ghi audit và trả về {@code PositionDTO}.
+     */
     // 5. Cap nhat chuc vu va ghi audit
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('position.update','POSITION_MANAGE')")
@@ -107,6 +139,11 @@ public class PositionController {
                 currentActorAccountId());
     }
 
+    /**
+     * Chức năng: Vô hiệu hóa (ngừng sử dụng) chức vụ theo ID và ghi audit ({@code DELETE /positions/{id}}).
+     * Đầu vào / Phân quyền: {@code @PathVariable id} là mã chức vụ; {@code @PreAuthorize} yêu cầu quyền {@code position.delete} hoặc {@code POSITION_MANAGE}.
+     * Xử lý & Kết quả: Gọi {@code catalog.deactivatePosition(...)} kèm ID tài khoản hiện tại và trả về thông báo văn bản UTF-8.
+     */
     // 6. Vo hieu hoa chuc vu va ghi audit
     @DeleteMapping(value = "/{id}", produces = "text/plain;charset=UTF-8")
     @PreAuthorize("hasAnyAuthority('position.delete','POSITION_MANAGE')")
@@ -121,6 +158,10 @@ public class PositionController {
                 "Đã vô hiệu hóa chức vụ thành công!");
     }
 
+    /**
+     * Chức năng: Lấy ID tài khoản đang đăng nhập từ {@code SecurityContextHolder}.
+     * Xử lý & Kết quả: Truyền {@code Authentication} hiện tại vào {@code actorAccountId(...)} để trích xuất ID tài khoản.
+     */
     // 7. Xac dinh tai khoan thuc hien thao tac
     private Long currentActorAccountId() {
         return actorAccountId(
@@ -129,8 +170,14 @@ public class PositionController {
                         .getAuthentication());
     }
 
+    /**
+     * Chức năng: Xác định ID tài khoản thực hiện thao tác từ đối tượng {@code Principal}.
+     * Đầu vào: {@code principal} đại diện phiên đăng nhập hiện tại.
+     * Xử lý & Kết quả: Lấy trực tiếp {@code accountId()} nếu principal là {@code AuthenticatedAccount} đã xác thực; ngược lại ủy quyền cho {@code access.requireManager(principal)}.
+     */
     private Long actorAccountId(Principal principal) {
 
+        // Ưu tiên lấy accountId trực tiếp từ principal đã xác thực đúng kiểu AuthenticatedAccount
         if (principal instanceof Authentication authentication
                 && authentication.isAuthenticated()
                 && authentication.getPrincipal() instanceof AuthenticatedAccount actor) {

@@ -26,6 +26,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Service quản lý nghiệp vụ phiếu lương (Payslip): phát hành tự động khi công bố bảng lương,
+ * tra cứu phiếu lương cá nhân, xem chi tiết công và kết xuất bản in HTML/PDF.
+ * {@code @Service}: đánh dấu bean tầng nghiệp vụ được Spring quản lý.
+ */
 @Service
 public class PayslipService {
 
@@ -43,6 +48,7 @@ public class PayslipService {
     @Autowired(required = false)
     private NotificationPublisher notificationPublisher;
 
+    /** Khởi tạo service với các repository quản lý phiếu lương, kỳ lương, bảng lương và {@link org.springframework.jdbc.core.JdbcTemplate}. */
     public PayslipService(PayslipRepository payslipRepository,
                           PayrollBatchRepository batchRepository,
                           PayrollDetailRepository detailRepository,
@@ -59,12 +65,16 @@ public class PayslipService {
 
     /**
      * P-14: Tự động phát hành phiếu lương khi bảng lương được công bố (publishedAt != null)
+     * Chức năng: Sinh phiếu lương cho toàn bộ nhân viên thuộc đợt bảng lương đã chốt và công bố, đồng thời gửi thông báo.
+     * Đầu vào / Annotation: {@code batchId} là ID đợt bảng lương; {@code @Transactional} đảm bảo toàn bộ phiếu được lưu đồng bộ.
+     * Xử lý & Kết quả: Kiểm tra trạng thái đã chốt và công bố của batch, tạo bản ghi {@link Payslip} nếu chưa có và trả về danh sách {@link PayslipDTO} mới phát hành.
      */
     @Transactional
     public List<PayslipDTO> generatePayslipsForBatch(Long batchId) {
         PayrollBatch batch = batchRepository.findById(batchId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy bảng lương ID: " + batchId));
 
+        // Chỉ cho phép phát hành phiếu lương khi bảng lương đã chốt (DA_CHOT) và đã có thời điểm công bố
         if (batch.getStatus() != BatchStatus.DA_CHOT || batch.getPublishedAt() == null) {
             throw new RuntimeException("Chỉ được phát hành phiếu lương khi bảng lương đã chốt và công bố!");
         }
@@ -81,6 +91,7 @@ public class PayslipService {
 
         for (PayrollDetail d : details) {
             Payslip saved = payslipRepository.findByPayrollDetailId(d.getPayrollDetailId()).orElse(null);
+            // Tạo phiếu lương mới theo quy tắc mã PS-<Kỳ>-NV<ID>-V<Version> nếu nhân viên chưa có phiếu cho đợt này
             if (saved == null) {
                 String cleanPeriodCode = period.getPeriodCode().replace("-", "");
                 String payslipNo = "PS-" + cleanPeriodCode + "-NV" + d.getEmployeeId() + "-V" + batch.getVersionNo();
@@ -100,11 +111,17 @@ public class PayslipService {
         return result;
     }
 
+    /**
+     * Chức năng: Gửi thông báo đến tài khoản đang hoạt động của nhân viên khi phiếu lương được công bố.
+     * Đầu vào: {@code employeeId}, {@code payslipId}, {@code payslipNumber}, mã kỳ {@code periodCode} và số phiên bản {@code versionNo}.
+     * Xử lý & Kết quả: Truy vấn danh sách {@code account_id} đang active rồi đẩy thông báo qua {@link NotificationPublisher}; bỏ qua nếu thiếu cấu hình thông báo.
+     */
     private void notifyEmployeePayslipPublished(Long employeeId, Long payslipId, String payslipNumber, String periodCode, int versionNo) {
         if (jdbc == null || notificationPublisher == null || employeeId == null || payslipId == null) {
             return;
         }
         try {
+            // Tìm các tài khoản đang hoạt động gắn với nhân viên để gửi thông báo
             List<Long> accountIds = jdbc.queryForList(
                     "SELECT account_id FROM dbo.accounts WHERE employee_id = ? AND is_active = 1",
                     Long.class, employeeId);
@@ -119,6 +136,9 @@ public class PayslipService {
 
     /**
      * P-15: Lấy danh sách phiếu lương cá nhân của một nhân viên (Chỉ lấy các phiếu từ batch đã công bố)
+     * Chức năng: Tra cứu toàn bộ phiếu lương đã công bố thuộc về nhân viên.
+     * Đầu vào: {@code employeeId} của nhân viên cần xem phiếu lương.
+     * Xử lý & Kết quả: Lọc các đợt lương {@code DA_CHOT} có {@code publishedAt != null}, ghép với {@link PayrollDetail} và trả về danh sách {@link PayslipDetailDTO}.
      */
     public List<PayslipDetailDTO> getMyPayslips(Long employeeId) {
         if (payrollExecutionService != null) {
@@ -142,6 +162,11 @@ public class PayslipService {
         return list;
     }
 
+    /**
+     * Chức năng: Lấy ID phiếu lương đã phát hành ứng với một bản ghi chi tiết lương.
+     * Đầu vào: {@code payrollDetailId} của bản ghi chi tiết lương.
+     * Xử lý & Kết quả: Truy vấn {@link PayslipRepository}; ném lỗi HTTP 404 nếu chưa có phiếu lương nào được phát hành.
+     */
     public Long publishedPayslipId(Long payrollDetailId) {
         return payslipRepository.findByPayrollDetailId(payrollDetailId)
             .map(Payslip::getPayslipId)
@@ -149,6 +174,11 @@ public class PayslipService {
                 org.springframework.http.HttpStatus.NOT_FOUND, "Chưa có phiếu lương đã phát hành cho bản ghi này."));
     }
 
+    /**
+     * Chức năng: Lấy thông tin chi tiết một phiếu lương theo ID (bao gồm các khoản thu nhập, khấu trừ và metadata nhân sự).
+     * Đầu vào: {@code payslipId} của phiếu lương cần xem.
+     * Xử lý & Kết quả: Kiểm tra phiếu lương thuộc đợt đã chốt và công bố, nâng cấp dữ liệu cũ nếu cần rồi dựng {@link PayslipDetailDTO}.
+     */
     public PayslipDetailDTO getPayslipDetail(Long payslipId) {
         Payslip payslip = payslipRepository.findById(payslipId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy phiếu lương ID: " + payslipId));
@@ -159,6 +189,7 @@ public class PayslipService {
         PayrollBatch batch = batchRepository.findById(detail.getBatchId())
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy đợt bảng lương!"));
 
+        // Chặn truy cập nếu đợt bảng lương chưa chốt hoặc chưa được công bố công khai
         if (batch.getStatus() != BatchStatus.DA_CHOT || batch.getPublishedAt() != null == false) {
             throw new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.NOT_FOUND, "Phiếu lương chưa được công bố.");
@@ -169,6 +200,11 @@ public class PayslipService {
         return buildPayslipDetail(payslip, detail, batch);
     }
 
+    /**
+     * Chức năng: Lấy bảng kê chi tiết ngày công, tăng ca và nghỉ phép gắn với phiếu lương.
+     * Đầu vào: {@code payslipId} của phiếu lương.
+     * Xử lý & Kết quả: Xác nhận phiếu đã công bố và gọi {@link PayrollExecutionService#getEmployeeWorkDetails} trả về {@link EmployeePayrollWorkDetailDTO}.
+     */
     public EmployeePayrollWorkDetailDTO getPayslipWorkDetails(Long payslipId) {
         Payslip payslip = payslipRepository.findById(payslipId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy phiếu lương ID: " + payslipId));
@@ -176,6 +212,7 @@ public class PayslipService {
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy chi tiết lương gắn với phiếu!"));
         PayrollBatch batch = batchRepository.findById(detail.getBatchId())
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy đợt bảng lương!"));
+        // Đảm bảo phiếu lương đã công bố và service chi tiết ngày công đang khả dụng trước khi truy vấn
         if (batch.getStatus() != BatchStatus.DA_CHOT || batch.getPublishedAt() == null) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.NOT_FOUND, "Phiếu lương chưa được công bố.");
@@ -187,17 +224,24 @@ public class PayslipService {
         return payrollExecutionService.getEmployeeWorkDetails(batch.getBatchId(), detail.getEmployeeId());
     }
 
+    /**
+     * Chức năng: Kết xuất nội dung phiếu lương thành tài liệu HTML hoàn chỉnh hỗ trợ xem trực tiếp và in/xuất PDF.
+     * Đầu vào: {@code payslipId} của phiếu lương cần in.
+     * Xử lý & Kết quả: Lấy dữ liệu qua {@link #getPayslipDetail(Long)}, escape HTML chống XSS và trả về chuỗi HTML.
+     */
     public String renderPayslipHtml(Long payslipId) {
         PayslipDetailDTO p = getPayslipDetail(payslipId);
         java.text.DecimalFormat fmt = new java.text.DecimalFormat("#,##0");
 
-        String empCode = (p.getEmployeeCode() != null && !p.getEmployeeCode().isBlank()) ? p.getEmployeeCode() : ("NV-" + p.getEmployeeId());
-        String empName = (p.getEmployeeName() != null && !p.getEmployeeName().isBlank()) ? p.getEmployeeName() : ("Nhân viên #" + p.getEmployeeId());
-        String deptName = (p.getDepartmentName() != null && !p.getDepartmentName().isBlank()) ? p.getDepartmentName() : "—";
-        String posName = (p.getPositionName() != null && !p.getPositionName().isBlank()) ? p.getPositionName() : "Nhân viên";
+        String empCode = escHtml((p.getEmployeeCode() != null && !p.getEmployeeCode().isBlank()) ? p.getEmployeeCode() : ("NV-" + p.getEmployeeId()));
+        String empName = escHtml((p.getEmployeeName() != null && !p.getEmployeeName().isBlank()) ? p.getEmployeeName() : ("Nhân viên #" + p.getEmployeeId()));
+        String deptName = escHtml((p.getDepartmentName() != null && !p.getDepartmentName().isBlank()) ? p.getDepartmentName() : "—");
+        String posName = escHtml((p.getPositionName() != null && !p.getPositionName().isBlank()) ? p.getPositionName() : "Nhân viên");
+        String payslipNumber = escHtml(p.getPayslipNumber());
+        String periodCode = escHtml(p.getPeriodCode());
 
         StringBuilder sb = new StringBuilder();
-        sb.append("<!DOCTYPE html><html><head><meta charset='UTF-8'><title>Phiếu lương - ").append(p.getPayslipNumber()).append("</title>");
+        sb.append("<!DOCTYPE html><html><head><meta charset='UTF-8'><title>Phiếu lương - ").append(payslipNumber).append("</title>");
         sb.append("<style>");
         sb.append("body { font-family: 'Segoe UI', Arial, sans-serif; margin: 36px auto; max-width: 840px; color: #1e293b; background: #fff; }");
         sb.append(".header { text-align: center; border-bottom: 2px solid #004581; padding-bottom: 14px; margin-bottom: 20px; }");
@@ -225,29 +269,32 @@ public class PayslipService {
 
         sb.append("<div class='header'>");
         sb.append("<h2>TRUNG TÂM GIÁO DỤC - PHIẾU THANH TOÁN TIỀN LƯƠNG</h2>");
-        sb.append("<p>Mã số phiếu: <strong>").append(p.getPayslipNumber()).append("</strong> | Ngày phát hành: ").append(p.getIssuedAt()).append("</p>");
+        sb.append("<p>Mã số phiếu: <strong>").append(payslipNumber).append("</strong> | Ngày phát hành: ").append(escHtml(String.valueOf(p.getIssuedAt()))).append("</p>");
         sb.append("</div>");
 
         sb.append("<div class='info-card'>");
         sb.append("<div>Họ và tên nhân viên: <strong>").append(empName).append("</strong> (Mã NV: <strong>").append(empCode).append("</strong>)<br>")
           .append("Phòng ban: <strong>").append(deptName).append("</strong> · Chức vụ: <strong>").append(posName).append("</strong></div>");
-        sb.append("<div style='text-align: right;'>Kỳ làm việc: <strong>").append(p.getPeriodCode()).append("</strong> (Đợt V").append(p.getVersionNo()).append(")<br>")
+        sb.append("<div style='text-align: right;'>Kỳ làm việc: <strong>").append(periodCode).append("</strong> (Đợt V").append(p.getVersionNo()).append(")<br>")
           .append("Trạng thái: <strong style='color:#16a34a;'>Đã chốt & Công bố</strong></div>");
         sb.append("</div>");
 
         sb.append("<table>");
         sb.append("<thead><tr><th class='text-center' style='width: 45px;'>STT</th><th>Khoản mục thanh toán</th><th style='width: 120px;'>Phân loại</th><th class='text-right' style='width: 150px;'>Số tiền (VNĐ)</th><th>Diễn giải & Lý do chi tiết</th></tr></thead><tbody>");
 
+        // Duyệt từng dòng khoản mục thu nhập/khấu trừ để dựng bảng chi tiết trên phiếu lương HTML
         int stt = 1;
         for (var line : p.getLines()) {
             boolean isAdd = "ADD".equalsIgnoreCase(line.getDirection());
             sb.append("<tr>");
             sb.append("<td class='text-center'>").append(stt++).append("</td>");
-            sb.append("<td style='font-weight:600;'>").append(line.getName()).append("</td>");
+            sb.append("<td style='font-weight:600;'>").append(escHtml(line.getName())).append("</td>");
             sb.append("<td>").append(isAdd ? "<span style='color:#16a34a;'>+ Thu nhập</span>" : "<span style='color:#dc2626;'>- Khấu trừ</span>").append("</td>");
             sb.append("<td class='money-col' style='color:").append(isAdd ? "#0f766e" : "#b91c1c").append(";'>")
               .append(isAdd ? "+" : "-").append(fmt.format(line.getAmount())).append(" đ</td>");
-            sb.append("<td style='color:#475569; font-size:12px;'>").append(line.getExplanation() != null ? line.getExplanation() : "—").append(line.getDeductionShareText() == null ? "" : " · " + line.getDeductionShareText()).append("</td>");
+            String explanation = line.getExplanation() != null ? escHtml(line.getExplanation()) : "—";
+            String shareText = line.getDeductionShareText() == null ? "" : " · " + escHtml(line.getDeductionShareText());
+            sb.append("<td style='color:#475569; font-size:12px;'>").append(explanation).append(shareText).append("</td>");
             sb.append("</tr>");
         }
 
@@ -267,6 +314,20 @@ public class PayslipService {
         return sb.toString();
     }
 
+    /**
+     * Chức năng: Escape các ký tự đặc biệt HTML nhằm đảm bảo an toàn khi chèn dữ liệu vào mẫu HTML.
+     * Đầu vào: {@code value} chuỗi cần làm sạch.
+     * Kết quả: Chuỗi an toàn HTML (trả về chuỗi rỗng nếu đầu vào null).
+     */
+    private String escHtml(String value) {
+        return value == null ? "" : org.springframework.web.util.HtmlUtils.htmlEscape(value);
+    }
+
+    /**
+     * Chức năng: Tổng hợp các dòng chi tiết lương thành tổng thu nhập Gross, tổng khấu trừ, thực lĩnh Net và thông tin nhân sự đi kèm.
+     * Đầu vào: Thực thể {@code payslip}, {@code detail} và {@code batch}.
+     * Xử lý & Kết quả: Truy vấn {@link PayrollLineRepository}, cộng dồn theo hướng {@code ADD}/{@code DEDUCT}, tính tỷ trọng khấu trừ và nạp metadata trả về {@link PayslipDetailDTO}.
+     */
     private PayslipDetailDTO buildPayslipDetail(Payslip payslip, PayrollDetail detail, PayrollBatch batch) {
         PayrollPeriod period = periodRepository.findById(batch.getPeriodId()).orElse(null);
         List<PayrollLine> lines = lineRepository.findByPayrollDetailIdOrderByLineNoAsc(detail.getPayrollDetailId());
@@ -275,6 +336,7 @@ public class PayslipService {
         BigDecimal deduct = BigDecimal.ZERO;
         List<PayrollDetailViewDTO.PayrollLineDTO> lineDTOs = new ArrayList<>();
 
+        // Cộng dồn từng dòng khoản mục vào tổng khấu trừ hoặc tổng thu nhập Gross
         for (PayrollLine l : lines) {
             lineDTOs.add(new PayrollDetailViewDTO.PayrollLineDTO(
                     l.getComponentCodeSnapshot(), l.getComponentNameSnapshot(),
@@ -306,6 +368,11 @@ public class PayslipService {
         return dto;
     }
 
+    /**
+     * Chức năng: Truy vấn SQL bổ sung thông tin nhân viên, phòng ban/chức vụ hiệu lực trong kỳ, số ngày công chuẩn và công thực tế.
+     * Đầu vào: {@code dto} đích, {@code detailId}, {@code employeeId} và khoảng ngày {@code start} - {@code end} của kỳ lương.
+     * Xử lý & Kết quả: Đọc ưu tiên từ snapshot đầu vào của bảng lương (JSON), dự phòng bằng dữ liệu chấm công đã xác nhận để điền vào {@code dto}.
+     */
     private void loadPayslipMetadata(PayslipDetailDTO dto, Long detailId, Long employeeId,
                                      java.time.LocalDate start, java.time.LocalDate end) {
         jdbc.query("""

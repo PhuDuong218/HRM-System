@@ -28,21 +28,46 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /** Writes only the fields already exposed by an authorized report response. */
+/**
+ * Thành phần tạo tệp Excel (.xlsx) cho các báo cáo thống kê HRM: nhân sự, hợp đồng, công/nghỉ/tăng ca và quỹ lương.
+ * Chỉ xuất đúng các trường dữ liệu đã được kiểm soát phân quyền từ DTO phản hồi báo cáo.
+ * Annotation @Component đăng ký Spring Bean để các Controller/Service báo cáo tiêm vào sử dụng.
+ */
 @Component
 public class ReportExcelWriter {
 
+    /**
+     * Chức năng: Xuất báo cáo thống kê nhân sự ra tệp Excel với phạm vi mặc định toàn trung tâm.
+     * Đầu vào: report là DTO thống kê nhân sự đã tổng hợp.
+     * Xử lý & Kết quả: Ủy quyền sang hàm overload với hrScope = false và trả về mảng byte Excel.
+     */
     public byte[] employees(EmployeeStatisticsResponse report) {
         return employees(report, false);
     }
 
+    /**
+     * Chức năng: Xuất báo cáo thống kê nhân sự ra tệp Excel theo cờ phạm vi quyền của HR.
+     * Đầu vào: report (dữ liệu thống kê nhân sự), hrScope (true nếu chỉ thuộc các phòng ban HR phụ trách).
+     * Xử lý & Kết quả: Ủy quyền sang hàm overload với departmentId = null.
+     */
     public byte[] employees(EmployeeStatisticsResponse report, boolean hrScope) {
         return employees(report, hrScope, null);
     }
 
+    /**
+     * Chức năng: Xuất báo cáo thống kê nhân sự theo phòng ban cụ thể, không kèm bảng biến động theo tháng.
+     * Đầu vào: report (số liệu thống kê), hrScope (cờ phạm vi HR), departmentId (ID phòng ban lọc nếu có).
+     * Xử lý & Kết quả: Ủy quyền sang hàm đầy đủ với các tham số biến động đặt bằng null.
+     */
     public byte[] employees(EmployeeStatisticsResponse report, boolean hrScope, Long departmentId) {
         return employees(report,hrScope,departmentId,null,null,null);
     }
 
+    /**
+     * Chức năng: Tạo tệp Excel thống kê nhân sự hoàn chỉnh gồm sheet bộ lọc, các sheet phân nhóm và sheet biến động (nếu có).
+     * Đầu vào: report (thống kê nhân sự), hrScope (phạm vi HR), departmentId (lọc phòng ban), fromDate/toDate và movements (biến động vào/nghỉ).
+     * Xử lý & Kết quả: Dùng helper write(...) để dựng workbook nhiều sheet bằng Apache POI và trả về mảng byte .xlsx.
+     */
     public byte[] employees(EmployeeStatisticsResponse report, boolean hrScope, Long departmentId,
             java.time.LocalDate fromDate, java.time.LocalDate toDate, List<Movement> movements) {
         return write(book -> {
@@ -55,6 +80,7 @@ public class ReportExcelWriter {
             book.employeeGroups("Theo chuc vu", report.byPosition());
             book.employeeGroups("Theo trang thai", report.byStatus());
             book.employeeGroups("Theo trinh do", report.byQualification());
+            // Chỉ tạo thêm sheet kỳ biến động và bảng số liệu vào làm/nghỉ việc khi có dữ liệu biến động
             if (movements != null) {
                 book.table("Ky bien dong",new String[]{"Bộ lọc / quy tắc","Giá trị áp dụng"},List.of(row("Từ ngày",fromDate.toString()),row("Đến ngày",toDate.toString()),
                     row("Nguồn dữ liệu","Ngày vào làm và ngày nghỉ hiện lưu trên hồ sơ; không tách các lần tái tuyển dụng.")));
@@ -65,10 +91,20 @@ public class ReportExcelWriter {
         });
     }
 
+    /**
+     * Chức năng: Xuất báo cáo thống kê hợp đồng lao động ra Excel với phạm vi mặc định toàn trung tâm.
+     * Đầu vào: report là DTO thống kê hợp đồng.
+     * Xử lý & Kết quả: Ủy quyền sang hàm overload với hrScope = false.
+     */
     public byte[] contracts(ContractStatisticsResponse report) {
         return contracts(report, false);
     }
 
+    /**
+     * Chức năng: Tạo tệp Excel thống kê hợp đồng gồm sheet bộ lọc/quy tắc đếm và sheet chỉ tiêu (tổng, hiệu lực, sắp hết hạn).
+     * Đầu vào: report (số liệu thống kê hợp đồng) và hrScope (cờ phạm vi phòng ban được giao cho HR).
+     * Xử lý & Kết quả: Dựng workbook qua write(...) và trả về mảng byte Excel.
+     */
     public byte[] contracts(ContractStatisticsResponse report, boolean hrScope) {
         return write(book -> {
             book.filters("Thống kê hợp đồng", List.of(
@@ -86,14 +122,29 @@ public class ReportExcelWriter {
         });
     }
 
+    /**
+     * Chức năng: Xuất báo cáo thống kê công, nghỉ phép và tăng ca ra Excel theo phạm vi mặc định toàn trung tâm.
+     * Đầu vào: report là DTO thống kê công/nghỉ/tăng ca.
+     * Xử lý & Kết quả: Ủy quyền sang hàm overload với hrScope = false.
+     */
     public byte[] work(WorkStatisticsResponse report) {
         return work(report, false);
     }
 
+    /**
+     * Chức năng: Xuất báo cáo thống kê công, nghỉ phép và tăng ca theo phạm vi quyền của người dùng.
+     * Đầu vào: report (dữ liệu thống kê) và hrScope (cờ phạm vi HR).
+     * Xử lý & Kết quả: Ủy quyền sang hàm overload với departmentId = null.
+     */
     public byte[] work(WorkStatisticsResponse report, boolean hrScope) {
         return work(report, hrScope, null);
     }
 
+    /**
+     * Chức năng: Tạo tệp Excel thống kê ngày công, ngày vắng, giờ nghỉ phép và giờ tăng ca đã duyệt/xác nhận.
+     * Đầu vào: report (chỉ số thống kê), hrScope (cờ phạm vi HR), departmentId (ID phòng ban lọc nếu có).
+     * Xử lý & Kết quả: Ghi sheet bộ lọc/quy tắc nghiệp vụ và sheet chỉ tiêu chi tiết, trả về mảng byte .xlsx.
+     */
     public byte[] work(WorkStatisticsResponse report, boolean hrScope, Long departmentId) {
         return write(book -> {
             book.filters("Thống kê công/nghỉ/tăng ca", List.of(
@@ -113,14 +164,29 @@ public class ReportExcelWriter {
         });
     }
 
+    /**
+     * Chức năng: Xuất báo cáo quỹ lương ra Excel với phạm vi mặc định toàn trung tâm.
+     * Đầu vào: report là DTO thống kê quỹ lương và các batch lương đã chốt.
+     * Xử lý & Kết quả: Ủy quyền sang hàm overload với hrScope = false.
+     */
     public byte[] payroll(PayrollStatisticsResponse report) {
         return payroll(report, false);
     }
 
+    /**
+     * Chức năng: Xuất báo cáo quỹ lương ra Excel theo phạm vi quyền xem (HR hoặc toàn hệ thống).
+     * Đầu vào: report (dữ liệu quỹ lương) và hrScope (cờ phạm vi phòng ban HR).
+     * Xử lý & Kết quả: Ủy quyền sang hàm overload với departmentId = null.
+     */
     public byte[] payroll(PayrollStatisticsResponse report, boolean hrScope) {
         return payroll(report, hrScope, null);
     }
 
+    /**
+     * Chức năng: Tạo tệp Excel báo cáo quỹ lương gồm sheet quy tắc/bộ lọc, sheet tổng hợp quỹ lương và sheet chi tiết theo từng batch lương đã chốt (DA_CHOT).
+     * Đầu vào: report (tổng hợp và danh sách batch lương), hrScope (phạm vi HR), departmentId (ID phòng ban lọc nếu có).
+     * Xử lý & Kết quả: Dựng các bảng tổng hợp và chi tiết qua Book, trả về mảng byte tệp Excel.
+     */
     public byte[] payroll(PayrollStatisticsResponse report, boolean hrScope, Long departmentId) {
         return write(book -> {
             book.filters("Báo cáo quỹ lương", List.of(
@@ -155,6 +221,11 @@ public class ReportExcelWriter {
         });
     }
 
+    /**
+     * Chức năng: Hàm lõi mở workbook Excel (XSSFWorkbook), thực thi callback điền nội dung và xuất ra mảng byte.
+     * Đầu vào: content là Consumer nhận đối tượng Book để tạo các sheet dữ liệu.
+     * Xử lý & Kết quả: Tự động đóng tài nguyên qua try-with-resources; trả về byte[] hoặc ném IllegalStateException nếu gặp lỗi I/O.
+     */
     private byte[] write(Consumer<Book> content) {
         try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             content.accept(new Book(workbook));
@@ -165,14 +236,27 @@ public class ReportExcelWriter {
         }
     }
 
+    /**
+     * Chức năng: Hàm tiện ích gom các giá trị cột thành một mảng đại diện cho một dòng Excel.
+     * Đầu vào: values là các giá trị ô trên cùng một hàng.
+     * Xử lý & Kết quả: Trả về mảng Object[].
+     */
     private static Object[] row(Object... values) {
         return values;
     }
 
+    /**
+     * Chức năng: Chuyển ID kiểu Long sang chuỗi text để tránh Excel làm tròn hoặc hiển thị dạng số mũ với ID lớn.
+     * Đầu vào: id cần chuyển đổi (có thể null).
+     * Xử lý & Kết quả: Trả về chuỗi rỗng nếu null, ngược lại trả về id.toString().
+     */
     private static String textId(Long id) {
         return id == null ? "" : id.toString();
     }
 
+    /**
+     * Lớp nội bộ đóng gói XSSFWorkbook cùng các CellStyle chuẩn để tạo và định dạng các sheet báo cáo thống nhất.
+     */
     private static final class Book {
         private final XSSFWorkbook workbook;
         private final CellStyle normal;
@@ -180,6 +264,11 @@ public class ReportExcelWriter {
         private final CellStyle decimal;
         private final CellStyle integer;
 
+        /**
+         * Chức năng: Khởi tạo các CellStyle dùng chung (chữ thường xuống dòng, tiêu đề nền xanh chữ trắng, số thập phân 4 chữ số, số nguyên).
+         * Đầu vào: workbook Apache POI đang thao tác.
+         * Xử lý & Kết quả: Thiết lập sẵn style normal, header, decimal và integer gắn với workbook.
+         */
         private Book(XSSFWorkbook workbook) {
             this.workbook = workbook;
             normal = workbook.createCellStyle();
@@ -201,6 +290,11 @@ public class ReportExcelWriter {
             integer.setDataFormat(workbook.createDataFormat().getFormat("0"));
         }
 
+        /**
+         * Chức năng: Tạo sheet "Bo loc" ghi lại tên báo cáo, bộ lọc áp dụng, quy tắc nghiệp vụ và lưu ý định dạng số/ngày.
+         * Đầu vào: reportName (tên báo cáo) và filters (danh sách dòng thông tin bộ lọc).
+         * Xử lý & Kết quả: Dựng bảng 2 cột và chỉnh độ rộng cột, chiều cao dòng phù hợp nội dung dài.
+         */
         private void filters(String reportName, List<Object[]> filters) {
             List<Object[]> rows = new ArrayList<>();
             rows.add(row("Báo cáo", reportName));
@@ -215,6 +309,11 @@ public class ReportExcelWriter {
             }
         }
 
+        /**
+         * Chức năng: Tạo một sheet thống kê nhân viên theo tiêu chí phân nhóm (phòng ban, chức vụ, trạng thái hoặc trình độ).
+         * Đầu vào: name (tên sheet) và groups (danh sách bản ghi EmployeeStatisticsRow).
+         * Xử lý & Kết quả: Sắp xếp ổn định theo groupId (nhóm null xếp cuối) rồi xuất thành bảng 4 cột.
+         */
         private void employeeGroups(String name, List<EmployeeStatisticsRow> groups) {
             List<Object[]> rows = new ArrayList<>();
             List<EmployeeStatisticsRow> sortedGroups = groups.stream()
@@ -229,6 +328,11 @@ public class ReportExcelWriter {
             sheet.setColumnWidth(2, 48 * 256);
         }
 
+        /**
+         * Chức năng: Dựng một sheet dạng bảng chuẩn có dòng tiêu đề, các dòng dữ liệu, cố định hàng đầu và bật AutoFilter.
+         * Đầu vào: name (tên sheet), headings (mảng tiêu đề cột), values (danh sách các hàng dữ liệu).
+         * Xử lý & Kết quả: Trả về đối tượng Sheet đã hoàn thiện định dạng.
+         */
         private Sheet table(String name, String[] headings, List<Object[]> values) {
             Sheet sheet = workbook.createSheet(name);
             Row first = sheet.createRow(0);
@@ -247,12 +351,18 @@ public class ReportExcelWriter {
                 }
             }
             sheet.createFreezePane(0, 1);
+            // Chỉ bật AutoFilter khi bảng có dữ liệu để tránh lỗi vùng lọc rỗng
             if (!values.isEmpty()) {
                 sheet.setAutoFilter(new CellRangeAddress(0, sheet.getLastRowNum(), 0, headings.length - 1));
             }
             return sheet;
         }
 
+        /**
+         * Chức năng: Ghi giá trị vào ô Excel kèm định dạng phù hợp và chống mất độ chính xác hoặc lỗi công thức.
+         * Đầu vào: cell (ô Excel đích) và value (giá trị dữ liệu).
+         * Xử lý & Kết quả: Số vượt quá 15 chữ số có nghĩa của Excel được lưu dạng chuỗi nguyên bản; chuỗi ký tự luôn ghi ở chế độ text an toàn.
+         */
         private void setValue(Cell cell, Object value) {
             cell.setCellStyle(normal);
             if (value == null) {
@@ -260,6 +370,7 @@ public class ReportExcelWriter {
             }
             if (value instanceof BigDecimal amount) {
                 // Excel numeric cells retain at most 15 significant decimal digits.
+                // Chỉ ghi dạng số nếu số chữ số có nghĩa <= 15 để tránh Excel tự làm tròn sai lệch tiền/giờ
                 if (amount.stripTrailingZeros().precision() <= 15 && Double.isFinite(amount.doubleValue())
                         && (amount.signum() == 0 || amount.doubleValue() != 0)) {
                     cell.setCellStyle(decimal);
@@ -269,6 +380,7 @@ public class ReportExcelWriter {
                 }
             } else if (value instanceof Long || value instanceof Integer) {
                 long count = ((Number) value).longValue();
+                // Số nguyên vượt quá 15 chữ số được ghi dạng chuỗi để không mất chữ số cuối
                 if (count >= -999_999_999_999_999L && count <= 999_999_999_999_999L) {
                     cell.setCellStyle(integer);
                     cell.setCellValue(count);

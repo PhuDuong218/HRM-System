@@ -11,14 +11,27 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+/**
+ * Controller truy xuất lịch sử kiểm toán (audit log) các thay đổi trên ca làm việc tại /api/management/shifts.
+ * Đánh dấu @RestController để trả về dữ liệu lịch sử dạng JSON.
+ */
 @RestController
 @RequestMapping("/api/management/shifts")
 public class WorkShiftHistoryController {
     private final JdbcTemplate db;
     private final WorkShiftPermissionService permissions;
     private final WorkShiftService shifts;
+    /**
+     * Chức năng: Khởi tạo controller lịch sử ca làm việc với JdbcTemplate, service phân quyền và service ca làm việc.
+     */
     public WorkShiftHistoryController(JdbcTemplate db,WorkShiftPermissionService permissions,WorkShiftService shifts){this.db=db;this.permissions=permissions;this.shifts=shifts;}
+    /** DTO dạng record chứa thông tin một bản ghi lịch sử thao tác ca làm việc (hành động, người thực hiện, thời gian UTC, lý do và JSON trước/sau). */
     public record History(long id,String action,String actor,OffsetDateTime occurredAt,String reason,String beforeJson,String afterJson) {}
+    /**
+     * Chức năng: GET /api/management/shifts/{id}/history — Lấy lịch sử thay đổi của một ca làm việc.
+     * Đầu vào: @AuthenticationPrincipal actor; @PathVariable long id là mã ca làm việc cần xem lịch sử.
+     * Xử lý & Kết quả: Kiểm tra quyền quản lý, xác nhận ca tồn tại qua shifts.get(id), sau đó truy vấn bảng audit_logs trả về danh sách History mới nhất trước.
+     */
     @GetMapping("/{id}/history")
     public List<History> history(@AuthenticationPrincipal AuthenticatedAccount actor,@PathVariable long id){
         permissions.requireManage(actor);

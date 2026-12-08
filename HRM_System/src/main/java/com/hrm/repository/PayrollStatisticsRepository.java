@@ -9,8 +9,17 @@ import org.springframework.data.repository.query.Param;
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * Repository chuyên dùng để truy vấn thống kê tổng hợp quỹ lương theo kỳ lương.
+ * Kế thừa {@link Repository} (chỉ đọc, không mở các thao tác CRUD mặc định) cho thực thể {@link PayrollDetail}.
+ */
 public interface PayrollStatisticsRepository extends Repository<PayrollDetail, Long> {
 
+    /**
+     * Chức năng: Thống kê tổng hợp dữ liệu bảng lương đã chốt theo từng kỳ lương trong khoảng thời gian.
+     * Đầu vào / Annotation: {@code @Query(nativeQuery = true)} dùng SQL thuần; {@code @Param("fromDate")}, {@code @Param("toDate")} giới hạn ngày bắt đầu/kết thúc kỳ lương.
+     * Xử lý & Kết quả: Chỉ lấy các đợt lương (batch) trạng thái {@code DA_CHOT}, đã khóa và có {@code version_no} mới nhất; tính tổng nhân viên, lương gộp, phụ cấp, thưởng, khấu trừ và trả về danh sách {@link PayrollStatisticsRow}.
+     */
     @Query(value = """
             select pp.period_id as periodId,
                    pp.period_code as periodCode,
@@ -21,7 +30,7 @@ public interface PayrollStatisticsRepository extends Repository<PayrollDetail, L
                    count(distinct pd.employee_id) as employeeCount,
                    sum(case when pl.direction_snapshot = 'ADD'
                             then pl.amount else 0 end) as grossPayroll,
-                   sum(case when pl.direction_snapshot = 'ADD' and pl.component_code_snapshot = 'PHU_CAP'
+                   sum(case when pl.direction_snapshot = 'ADD' and pl.component_code_snapshot in ('PHU_CAP', 'PHU_CAP_DU_AN')
                             then pl.amount else 0 end) as allowances,
                    sum(case when pl.direction_snapshot = 'ADD' and pl.component_code_snapshot = 'THUONG'
                             then pl.amount else 0 end) as bonuses,

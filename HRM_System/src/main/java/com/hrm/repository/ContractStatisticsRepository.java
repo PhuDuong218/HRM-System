@@ -10,8 +10,18 @@ import org.springframework.data.repository.query.Param;
 import java.time.LocalDate;
 import java.util.Optional;
 
+/**
+ * Repository chuyên biệt phục vụ thống kê tổng hợp hợp đồng lao động ({@link ContractStatisticsRow}),
+ * sử dụng truy vấn SQL thuần trên bảng {@code contracts} và {@code employee_assignments}.
+ */
 public interface ContractStatisticsRepository extends JpaRepository<Contract, Long> {
 
+  /**
+   * Chức năng: Tổng hợp số liệu thống kê hợp đồng đã ký ({@code DA_KY}) trong khoảng thời gian báo cáo.
+   * Đầu vào: {@code @Query(nativeQuery = true)} nhận khoảng [{@code fromDate}, {@code toDate}], ngày mốc {@code reportDate},
+   * số ngày cảnh báo sắp hết hạn {@code expiringWithinDays} và {@code departmentId} (tùy chọn lọc theo phòng ban).
+   * Kết quả: {@link Optional} chứa {@link ContractStatisticsRow} gồm tổng số HĐ, số đang hiệu lực và số sắp hết hạn.
+   */
   @Query(value = """
       select count(c.contract_id) as contractCount,
              sum(case when c.start_date <= :reportDate

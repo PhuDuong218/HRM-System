@@ -1,5 +1,5 @@
 import { FormsModule } from '@angular/forms';
-import { formatMoney } from '../../services/report-format';
+import { formatMoney, sumMoney } from '../../services/report-format';
 import {HrmNotice} from '../../shared/ui/notice';
 import {PageHeader} from '../../shared/page-header';
 import {HrmButton} from '../../shared/ui/button';
@@ -7,13 +7,55 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, OnInit, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
-import { EMPTY, Subscription, catchError, exhaustMap, filter, timer } from 'rxjs';
+import { EMPTY, Subscription, catchError, debounceTime, filter, timer } from 'rxjs';
 import { AuthService } from '../../services/auth.service';
 import { LanguageService } from '../../services/language.service';
+import { ViewCacheService } from '../../services/view-cache.service';
 import { ContractReport, EmployeeReport, GroupRow, OverviewMonth, PayrollBatch, PayrollReport, PendingItem, PendingOverview, ReportFilters, ReportService, WorkReport } from '../../services/report.service';
 
 type LoadState = 'loading' | 'ready' | 'error';
 interface StatusItem { label: string; count: number; color: string; }
+interface PayrollQuarterSummary {
+  key: string;
+  year: string;
+  quarter: number;
+  label: string;
+  periodCodes: string[];
+  periodStart: string;
+  periodEnd: string;
+  monthCount: number;
+  employeeCount: number;
+  totals: { grossPayroll: string; allowances: string; bonuses: string; deductions: string; netPayroll: string };
+}
+interface OverviewSnapshot {
+  today: string;
+  fromDate: string;
+  filters: ReportFilters;
+  isHr: boolean;
+  isAdmin: boolean;
+  attendanceStatus: { workDate: string; present: number; absent: number; leave: number; missing: number } | null;
+  attendanceState: LoadState;
+  months: OverviewMonth[];
+  trendsState: LoadState;
+  batches: PayrollBatch[];
+  selectedPayrollId: string;
+  payrollViewMode?: 'month' | 'quarter';
+  selectedQuarterKey?: string;
+  payroll: PayrollBatch | null;
+  payrollState: LoadState | 'denied';
+  pending: PendingOverview | null;
+  pendingState: LoadState;
+  pendingError: string;
+  employeeReport: EmployeeReport | null;
+  contracts: ContractReport | null;
+  work: WorkReport | null;
+  employeeState: LoadState;
+  contractState: LoadState;
+  workState: LoadState;
+  employeeError: string;
+  contractError: string;
+  workError: string;
+}
 
 @Component({
   selector: 'app-overview', standalone: true, imports:[HrmNotice,PageHeader,HrmButton,RouterLink,FormsModule],
@@ -24,9 +66,14 @@ export class OverviewPage implements OnInit {
   private api = inject(ReportService);
   private router = inject(Router, { optional: true });
   private auth = inject(AuthService);
+  private cache = inject(ViewCacheService, { optional: true });
   private destroyRef = inject(DestroyRef);
   private requests = new Subscription();
+  private autoRefreshSub?: Subscription;
   private pendingRequest?: Subscription;
+  private readonly cacheKey = 'overview:snapshot';
+  private readonly autoRefreshMs = ViewCacheService.DEFAULT_TTL_MS;
+  lastUpdatedAt: number | null = null;
   attendanceStatus: {workDate: string; present: number; absent: number; leave: number; missing: number} | null = null;
   attendanceState: LoadState = 'loading';
   months: OverviewMonth[] = [];
@@ -42,7 +89,11 @@ export class OverviewPage implements OnInit {
 
   today = '';
   selectedPayrollId = 'latest';
+  payrollViewMode: 'month' | 'quarter' = 'month';
+  selectedQuarterKey = 'latest';
   batches: PayrollBatch[] = [];
+  payrollQuarters: PayrollQuarterSummary[] = [];
+  selectedQuarter: PayrollQuarterSummary | null = null;
   openReport(event: MouseEvent, tab: string, focus: string): void {
     if (!this.isAdmin || event.defaultPrevented || event.button !== 0 ||
         event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
@@ -53,8 +104,11 @@ export class OverviewPage implements OnInit {
   reportLink(tab: string, focus: string): Record<string, string> {
     const day = this.today;
     const from = focus === 'movement' || focus === 'trend' ? (this.months[0] ? this.months[0].month + '-01' : day) : day;
-    if (tab === 'payroll' && this.payroll) {
-      return { tab, focus, from: this.payroll.periodStart, to: this.payroll.periodEnd, grouping: 'month' };
+    if (tab === 'payroll' && (this.payroll || this.selectedQuarter)) {
+      const year = this.payrollViewMode === 'quarter' && this.selectedQuarter
+        ? this.selectedQuarter.year
+        : (this.payroll?.periodStart.slice(0, 4) ?? day.slice(0, 4));
+      return { tab, focus, from: `${year}-01-01`, to: `${year}-12-31`, grouping: this.payrollViewMode };
     }
     if (focus === 'movement' || focus === 'trend' || focus === 'daily') {
       return { tab, focus, from, to: day };
@@ -62,10 +116,97 @@ export class OverviewPage implements OnInit {
     return { tab, focus };
   }
 
+  setPayrollViewMode(mode: 'month' | 'quarter'): void {
+    this.payrollViewMode = mode;
+    if (mode === 'quarter' && !this.selectedQuarter && this.payrollQuarters.length) {
+      this.selectPayrollQuarter();
+    }
+    this.saveSnapshot();
+  }
+
   selectPayroll(id = this.selectedPayrollId): void {
     const selected = this.batches.find(batch => String(batch.batchId) === id);
     this.selectedPayrollId = selected ? id : 'latest';
     this.payroll = selected ?? this.batches[0] ?? null;
+  }
+
+  selectPayrollQuarter(key = this.selectedQuarterKey): void {
+    const selected = this.payrollQuarters.find(q => q.key === key);
+    this.selectedQuarterKey = selected ? key : 'latest';
+    this.selectedQuarter = selected ?? this.payrollQuarters[0] ?? null;
+  }
+
+  private rebuildPayrollQuarters(): void {
+    const grouped = new Map<string, PayrollBatch[]>();
+    for (const b of this.batches) {
+      const [year, monthStr] = b.periodStart.split('-');
+      const quarter = Math.ceil(Number(monthStr || 1) / 3);
+      const key = `${year}-Q${quarter}`;
+      const list = grouped.get(key) ?? [];
+      list.push(b);
+      grouped.set(key, list);
+    }
+    this.payrollQuarters = [...grouped.entries()]
+      .map(([key, list]) => {
+        const sorted = [...list].sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+        const [year, qPart] = key.split('-Q');
+        const quarter = Number(qPart);
+        return {
+          key,
+          year,
+          quarter,
+          label: `Quý ${quarter}/${year}`,
+          periodCodes: sorted.map(b => b.periodCode),
+          periodStart: sorted[0].periodStart,
+          periodEnd: sorted[sorted.length - 1].periodEnd,
+          monthCount: sorted.length,
+          employeeCount: sorted.reduce((sum, b) => sum + (b.employeeCount || 0), 0),
+          totals: {
+            grossPayroll: sumMoney(sorted.map(b => b.totals.grossPayroll)),
+            allowances: sumMoney(sorted.map(b => b.totals.allowances)),
+            bonuses: sumMoney(sorted.map(b => b.totals.bonuses)),
+            deductions: sumMoney(sorted.map(b => b.totals.deductions)),
+            netPayroll: sumMoney(sorted.map(b => b.totals.netPayroll))
+          }
+        };
+      })
+      .sort((a, b) => b.year.localeCompare(a.year) || b.quarter - a.quarter);
+    this.selectPayrollQuarter();
+  }
+
+  get payrollQuarterBars(): Array<{
+    key: string;
+    label: string;
+    monthCount: number;
+    gross: string;
+    net: string;
+    grossHeight: number;
+    netHeight: number;
+    summary: PayrollQuarterSummary | null;
+  }> {
+    const activeYear = this.selectedQuarter?.year ?? this.payrollQuarters[0]?.year;
+    if (!activeYear) return [];
+    const byKey = new Map(this.payrollQuarters.map(q => [q.key, q]));
+    const yearQuarters = [1, 2, 3, 4].map(q => {
+      const key = `${activeYear}-Q${q}`;
+      const existing = byKey.get(key) ?? null;
+      return { key, label: `Quý ${q}/${activeYear}`, summary: existing };
+    });
+    const maxVal = Math.max(1, ...yearQuarters.map(it => Number(it.summary?.totals.grossPayroll || 0)));
+    return yearQuarters.map(({ key, label, summary }) => {
+      const grossNum = Number(summary?.totals.grossPayroll || 0);
+      const netNum = Number(summary?.totals.netPayroll || 0);
+      return {
+        key,
+        label,
+        monthCount: summary?.monthCount ?? 0,
+        gross: summary?.totals.grossPayroll ?? '0',
+        net: summary?.totals.netPayroll ?? '0',
+        grossHeight: grossNum > 0 ? Math.max(12, Math.round((grossNum / maxVal) * 100)) : 0,
+        netHeight: netNum > 0 ? Math.max(10, Math.round((netNum / maxVal) * 100)) : 0,
+        summary
+      };
+    });
   }
   fromDate = '';
   filters!: ReportFilters;
@@ -90,14 +231,113 @@ export class OverviewPage implements OnInit {
     { key: 'overtimeActual', label: 'OT chưa hoàn tất', description: 'Chờ ghi nhận / xác nhận thực tế', route: '/overtime', query: { pending: 'actual' } }
   ] as const;
 
-  ngOnInit(): void { this.load(); }
+  ngOnInit(): void {
+    this.load(false);
+    this.cache?.dataChanged$
+      .pipe(debounceTime(80), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (!this.loading) this.load(true);
+      });
+  }
 
-  load(): void {
+  get lastUpdatedTime(): string {
+    if (!this.lastUpdatedAt) return '';
+    return new Intl.DateTimeFormat('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    }).format(new Date(this.lastUpdatedAt));
+  }
+
+  private scheduleAutoRefresh(initialDelayMs: number): void {
+    this.autoRefreshSub?.unsubscribe();
+    this.autoRefreshSub = timer(initialDelayMs, this.autoRefreshMs)
+      .pipe(
+        filter(() => !document.hidden && !this.loading),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(() => this.load(true));
+  }
+
+  private saveSnapshot(): void {
+    if (!this.cache || (!this.isAdmin && !this.isHr)) return;
+    this.lastUpdatedAt = this.cache.set<OverviewSnapshot>(this.cacheKey, {
+      today: this.today,
+      fromDate: this.fromDate,
+      filters: this.filters,
+      isHr: this.isHr,
+      isAdmin: this.isAdmin,
+      attendanceStatus: this.attendanceStatus,
+      attendanceState: this.attendanceState,
+      months: this.months,
+      trendsState: this.trendsState,
+      batches: this.batches,
+      selectedPayrollId: this.selectedPayrollId,
+      payrollViewMode: this.payrollViewMode,
+      selectedQuarterKey: this.selectedQuarterKey,
+      payroll: this.payroll,
+      payrollState: this.payrollState,
+      pending: this.pending,
+      pendingState: this.pendingState,
+      pendingError: this.pendingError,
+      employeeReport: this.employeeReport,
+      contracts: this.contracts,
+      work: this.work,
+      employeeState: this.employeeState,
+      contractState: this.contractState,
+      workState: this.workState,
+      employeeError: this.employeeError,
+      contractError: this.contractError,
+      workError: this.workError
+    });
+  }
+
+  load(force = true): void {
+    if (force) this.cache?.invalidate('http:GET:');
+    if (!force && this.cache) {
+      const cached = this.cache.get<OverviewSnapshot>(this.cacheKey, this.autoRefreshMs);
+      if (cached) {
+        const s = cached.data;
+        this.today = s.today;
+        this.fromDate = s.fromDate;
+        this.filters = s.filters;
+        this.isHr = s.isHr;
+        this.isAdmin = s.isAdmin;
+        this.attendanceStatus = s.attendanceStatus;
+        this.attendanceState = s.attendanceState;
+        this.months = s.months;
+        this.trendsState = s.trendsState;
+        this.batches = s.batches;
+        this.selectedPayrollId = s.selectedPayrollId;
+        this.payrollViewMode = s.payrollViewMode ?? 'month';
+        this.selectedQuarterKey = s.selectedQuarterKey ?? 'latest';
+        this.payroll = s.payroll;
+        this.rebuildPayrollQuarters();
+        this.payrollState = s.payrollState;
+        this.pending = s.pending;
+        this.pendingState = s.pendingState;
+        this.pendingError = s.pendingError;
+        this.employeeReport = s.employeeReport;
+        this.contracts = s.contracts;
+        this.work = s.work;
+        this.employeeState = s.employeeState;
+        this.contractState = s.contractState;
+        this.workState = s.workState;
+        this.employeeError = s.employeeError;
+        this.contractError = s.contractError;
+        this.workError = s.workError;
+        this.lastUpdatedAt = cached.updatedAt;
+        this.scheduleAutoRefresh(cached.remainingMs);
+        return;
+      }
+    }
+
     this.requests.unsubscribe();
     this.requests = new Subscription();
     this.attendanceStatus = null; this.attendanceState = 'loading';
     this.months = []; this.trendsState = 'loading';
-    this.batches = []; this.payroll = null; this.payrollState = 'loading';
+    this.batches = []; this.payroll = null; this.payrollQuarters = []; this.selectedQuarter = null; this.payrollState = 'loading';
     this.pending = null; this.pendingState = 'loading'; this.pendingError = '';
     this.isHr = this.isAdmin = false;
     this.today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -117,6 +357,7 @@ export class OverviewPage implements OnInit {
         this.loadDashboardCharts();
         if (this.isHr) this.loadHrOverview();
         else this.loadReports();
+        this.scheduleAutoRefresh(this.autoRefreshMs);
       },
       error: error => this.failAll(this.errorMessage(error))
     }));
@@ -137,6 +378,7 @@ export class OverviewPage implements OnInit {
           data[card.key] = valid ? item : { count: null, state: 'ERROR' };
         }
         this.pending = data; this.pendingState = 'ready';
+        this.saveSnapshot();
       },
       error: error => { this.pendingError = this.errorMessage(error); this.pendingState = 'error'; }
     });
@@ -165,6 +407,7 @@ export class OverviewPage implements OnInit {
             Number.isSafeInteger(work?.confirmedAbsentDays) && work.confirmedAbsentDays >= 0) {
           this.work = work; this.workState = 'ready';
         } else { this.workError = 'Dữ liệu tổng quan chưa hợp lệ.'; this.workState = 'error'; }
+        this.saveSnapshot();
       },
       error: error => this.failAll(this.errorMessage(error))
     }));
@@ -179,6 +422,7 @@ export class OverviewPage implements OnInit {
           this.employeeError = 'Dữ liệu báo cáo chưa hợp lệ.'; this.employeeState = 'error'; return;
         }
         this.employeeReport = data; this.employeeState = 'ready';
+        this.saveSnapshot();
       },
       error: error => { this.employeeError = this.errorMessage(error); this.employeeState = 'error'; }
     }));
@@ -187,6 +431,7 @@ export class OverviewPage implements OnInit {
         const data = report as ContractReport;
         if (!Number.isSafeInteger(data?.effectiveCount) || data.effectiveCount < 0 || !Number.isSafeInteger(data?.expiringCount) || data.expiringCount < 0) { this.contractError = 'Dữ liệu báo cáo chưa hợp lệ.'; this.contractState = 'error'; return; }
         this.contracts = data; this.contractState = 'ready';
+        this.saveSnapshot();
       },
       error: error => { this.contractError = this.errorMessage(error); this.contractState = 'error'; }
     }));
@@ -195,6 +440,7 @@ export class OverviewPage implements OnInit {
         const data = report as WorkReport;
         if (!Number.isSafeInteger(data?.confirmedWorkDays) || data.confirmedWorkDays < 0 || !Number.isSafeInteger(data?.confirmedAbsentDays) || data.confirmedAbsentDays < 0) { this.workError = 'Dữ liệu báo cáo chưa hợp lệ.'; this.workState = 'error'; return; }
         this.work = data; this.workState = 'ready';
+        this.saveSnapshot();
       },
       error: error => { this.workError = this.errorMessage(error); this.workState = 'error'; }
     }));
@@ -202,7 +448,7 @@ export class OverviewPage implements OnInit {
 
   private loadTrends(): void {
     this.requests.add(this.api.getOverviewTrends().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: months => { this.months = months; this.trendsState = 'ready'; },
+      next: months => { this.months = months; this.trendsState = 'ready'; this.saveSnapshot(); },
       error: () => { this.trendsState = 'error'; }
     }));
   }
@@ -219,7 +465,9 @@ export class OverviewPage implements OnInit {
           this.batches = [...batches].sort((a, b) =>
             b.periodEnd.localeCompare(a.periodEnd) || b.periodId - a.periodId || b.versionNo - a.versionNo);
           this.selectPayroll();
+          this.rebuildPayrollQuarters();
           this.payrollState = 'ready';
+          this.saveSnapshot();
         },
         error: error => { this.payrollState = error.status === 403 ? 'denied' : 'error'; }
       }));
@@ -231,8 +479,12 @@ export class OverviewPage implements OnInit {
 
   readonly payrollColors = { net: '#1963a5', deductions: '#d38b13' };
 
+  get activePayrollTotals() {
+    return this.payrollViewMode === 'quarter' ? this.selectedQuarter?.totals : this.payroll?.totals;
+  }
+
   get payrollGradient(): string {
-    const totals = this.payroll?.totals;
+    const totals = this.activePayrollTotals;
     const net = Number(totals?.netPayroll);
     const deductions = Number(totals?.deductions);
     const gross = Number(totals?.grossPayroll);
@@ -245,7 +497,7 @@ export class OverviewPage implements OnInit {
   }
 
   payrollPercent(value: string): number | null {
-    const gross = Number(this.payroll?.totals.grossPayroll);
+    const gross = Number(this.activePayrollTotals?.grossPayroll);
     return gross > 0 ? Number(value) / gross * 100 : null;
   }
 
@@ -257,16 +509,16 @@ export class OverviewPage implements OnInit {
   get departments(): GroupRow[] { return [...(this.employeeReport?.byDepartment || [])].sort((a, b) => b.employeeCount - a.employeeCount); }
   get departmentMax(): number { return this.axisMax(this.departments.reduce((max, row) => Math.max(max, row.employeeCount), 0)); }
   private pollAttendanceStatus(): void {
-    this.requests.add(timer(0, 15000).pipe(
-      filter(() => !document.hidden),
-      exhaustMap(() => this.api.getAttendanceStatus().pipe(catchError(() => {
+    this.requests.add(this.api.getAttendanceStatus().pipe(
+      catchError(() => {
         this.attendanceState = 'error';
         return EMPTY;
-      }))),
+      }),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(data => {
       this.attendanceStatus = data;
       this.attendanceState = 'ready';
+      this.saveSnapshot();
     }));
   }
 

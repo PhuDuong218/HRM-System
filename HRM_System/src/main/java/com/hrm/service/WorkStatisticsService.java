@@ -18,6 +18,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * Service tổng hợp số liệu thống kê công làm việc, nghỉ phép và tăng ca (OT) theo kỳ báo cáo.
+ * Tính toán ngày công xác nhận, quy đổi tổng giờ nghỉ phép đã duyệt và giờ tăng ca thuần (đã trừ giờ nghỉ và phân bổ theo phần giao với kỳ thống kê).
+ * Annotation @Service đánh dấu bean tầng nghiệp vụ trong Spring Container.
+ */
 @Service
 public class WorkStatisticsService {
 
@@ -30,10 +35,18 @@ public class WorkStatisticsService {
     private final WorkStatisticsRepository repository;
     @org.springframework.beans.factory.annotation.Autowired private HrScopedReportService hrReports;
 
+    /**
+     * Khởi tạo WorkStatisticsService với WorkStatisticsRepository để truy vấn dữ liệu chấm công, nghỉ phép và tăng ca.
+     */
     public WorkStatisticsService(WorkStatisticsRepository repository) {
         this.repository = repository;
     }
 
+    /**
+     * Chức năng: Tổng hợp báo cáo thống kê công làm việc, nghỉ phép và tăng ca trong khoảng ngày [fromDate, toDate].
+     * Đầu vào: @Transactional(readOnly = true) tối ưu giao dịch chỉ đọc; fromDate (từ ngày), toDate (đến ngày).
+     * Xử lý & Kết quả: Kiểm tra khoảng ngày hợp lệ, ủy quyền HrScopedReportService nếu là HR, tổng hợp công qua WorkStatisticsRepository, cộng dồn giờ nghỉ phép và giờ OT thuần giao với kỳ rồi trả về WorkStatisticsResponse.
+     */
     @Transactional(readOnly = true)
     public WorkStatisticsResponse summarize(
             LocalDate fromDate,
@@ -58,6 +71,7 @@ public class WorkStatisticsService {
                     "Kỳ thống kê phải nằm từ 0001-01-01 đến 9999-12-30");
         }
 
+        // Nếu người dùng thuộc phạm vi HR thì chuyển sang service báo cáo theo phạm vi nhân sự do HR quản lý
         if (PersonnelScopeService.isHr())
             return hrReports.work(fromDate, toDate, repository.attendanceInvalidationColumnLength() != null);
 
@@ -66,6 +80,7 @@ public class WorkStatisticsService {
         LocalDateTime endExclusive = toDate.plusDays(1).atStartOfDay();
 
         // 4. Thong ke cham cong da xac nhan
+        // Chọn truy vấn thống kê chấm công tương ứng tùy theo schema DB có cột đánh dấu bản ghi vô hiệu hay chưa
         WorkStatisticsRow row = (repository.attendanceInvalidationColumnLength() == null
                 ? repository.summarizeAttendance(fromDate, toDate)
                 : repository.summarizeValidAttendance(fromDate, toDate))
@@ -146,10 +161,20 @@ public class WorkStatisticsService {
                 toHours(overtimeMillis));
     }
 
+    /**
+     * Chức năng: Chuyển giá trị Long có thể null về 0L để tránh lỗi NullPointerException khi dựng DTO thống kê.
+     * Đầu vào: value (số đếm có thể null).
+     * Xử lý & Kết quả: Trả về 0L nếu value là null, ngược lại trả về nguyên giá trị.
+     */
     private long valueOrZero(Long value) {
         return value == null ? 0L : value;
     }
 
+    /**
+     * Chức năng: Tính số mili-giây giao nhau giữa một khoảng thời gian nghiệp vụ và kỳ báo cáo [startInclusive, endExclusive).
+     * Đầu vào: intervalStart/intervalEnd (khoảng gốc), startInclusive/endExclusive (mốc giới hạn kỳ báo cáo).
+     * Xử lý & Kết quả: Cắt gọn khoảng thời gian theo hai đầu kỳ và gọi elapsedMillis(); trả về 0 nếu không giao nhau hoặc thiếu mốc.
+     */
     // Tinh phan giao nhau giua hai khoang thoi gian
     private BigDecimal overlapMillis(
             LocalDateTime intervalStart,
@@ -174,6 +199,11 @@ public class WorkStatisticsService {
                 : BigDecimal.ZERO;
     }
 
+    /**
+     * Chức năng: Tính độ dài khoảng thời gian từ start đến end theo đơn vị mili-giây.
+     * Đầu vào: start (thời điểm bắt đầu), end (thời điểm kết thúc).
+     * Xử lý & Kết quả: Dùng Duration.between(start, end).toMillis() và chuyển sang BigDecimal.
+     */
     // Tinh tong mili giay cua khoang thoi gian
     private BigDecimal elapsedMillis(
             LocalDateTime start,
@@ -183,6 +213,11 @@ public class WorkStatisticsService {
                 Duration.between(start, end).toMillis());
     }
 
+    /**
+     * Chức năng: Quy đổi tổng thời gian từ mili-giây sang đơn vị giờ phục vụ hiển thị báo cáo.
+     * Đầu vào: millis (tổng số mili-giây).
+     * Xử lý & Kết quả: Chia cho MILLIS_PER_HOUR (3.600.000), làm tròn HALF_UP tới 4 chữ số thập phân.
+     */
     // Doi mili giay sang gio
     private BigDecimal toHours(BigDecimal millis) {
         return millis.divide(

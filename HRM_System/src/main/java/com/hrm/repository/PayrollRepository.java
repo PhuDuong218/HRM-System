@@ -11,9 +11,18 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 
+/**
+ * Repository JPA phục vụ nhân viên tự tra cứu các dòng khoản lương và phiếu lương đã được chốt và công bố chính thức ({@link PayrollDetail}).
+ * Kế thừa {@link JpaRepository} với các truy vấn native SQL đối chiếu chặt trạng thái chốt và công bố của đợt lương.
+ */
 public interface PayrollRepository
     extends JpaRepository<PayrollDetail, Long> {
 
+  /**
+   * Chức năng: Truy vấn chi tiết từng dòng thu nhập/khấu trừ đã được công bố chính thức của một nhân viên.
+   * Đầu vào: {@code @Param("employeeId")} là ID nhân viên; dùng {@code @Query(nativeQuery = true)}.
+   * Xử lý & Kết quả: JOIN {@code payroll_details}, {@code payroll_batches}, {@code payroll_periods}, {@code payroll_lines}, chỉ lấy đợt lương đã chốt ({@code DA_CHOT}), đã khóa và công bố ({@code published_at >= locked_at}), trả về {@code List<EmployeePayrollLineView>}.
+   */
   // Lay cac dong luong cua nhan vien da duoc cong bo
   @Query(value = """
       select pd.payroll_detail_id as payrollDetailId,
@@ -47,6 +56,11 @@ public interface PayrollRepository
   List<EmployeePayrollLineView> findPublishedSalaryLines(
       @Param("employeeId") Long employeeId);
 
+  /**
+   * Chức năng: Truy vấn danh sách phiếu lương ({@code payslips}) đã phát hành và công bố chính thức cho một nhân viên.
+   * Đầu vào: {@code @Param("employeeId")} là ID nhân viên; dùng {@code @Query(nativeQuery = true)}.
+   * Xử lý & Kết quả: JOIN từ {@code payslips} sang {@code payroll_details}, {@code payroll_batches}, {@code payroll_periods} với điều kiện đã chốt và công bố hợp lệ, sắp xếp mới nhất trước, trả về {@code List<EmployeePayslipView>}.
+   */
   // Lay danh sach phieu luong da duoc cong bo
   @Query(value = """
       select ps.payslip_id as payslipId,

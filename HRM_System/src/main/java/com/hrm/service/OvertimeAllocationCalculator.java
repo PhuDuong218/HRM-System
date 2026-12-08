@@ -19,11 +19,21 @@ import java.util.function.Function;
  * interval)
  * overflow_d = A_d - valid_d
  */
+/**
+ * Lớp tính toán thuần (không truy vấn DB) phân bổ số phút tăng ca (OT) hợp lệ và phần vượt trần theo từng ngày lịch.
+ * Áp dụng công thức trần 720 phút/ngày (công thường + OT khác + OT hợp lệ), phần dư được ghi nhận vào overflow để minh bạch.
+ */
 public final class OvertimeAllocationCalculator {
+    /**
+     * Constructor private ngăn khởi tạo đối tượng từ lớp tiện ích tĩnh.
+     */
     private OvertimeAllocationCalculator() {
     }
 
     /** Context of one calendar day supplied by the caller (from the DB). */
+    /**
+     * Record lưu ngữ cảnh công đã ghi nhận trong một ngày (phút công thường thuần và phút OT đã xác nhận khác).
+     */
     public record DayContext(long regularNetMinutes, long otherConfirmedOtMinutes) {
         public DayContext {
             if (regularNetMinutes < 0 || otherConfirmedOtMinutes < 0)
@@ -31,6 +41,9 @@ public final class OvertimeAllocationCalculator {
         }
     }
 
+    /**
+     * Record chứa kết quả phân bổ OT của một ngày lịch: khung giờ, phút nghỉ, phút ghi nhận, phút hợp lệ và phút vượt trần.
+     */
     public record DayAllocation(LocalDate workDate, LocalDateTime segmentStart, LocalDateTime segmentEnd,
             long breakMinutes, long recognizableMinutes, long validMinutes, long overflowMinutes,
             long regularNetMinutes, long otherOtMinutes) {
@@ -39,6 +52,11 @@ public final class OvertimeAllocationCalculator {
     /**
      * Splits [start,end) at local midnights; each piece belongs to one calendar
      * day.
+     */
+    /**
+     * Chức năng: Tách một khoảng thời gian OT [start, end) tại các mốc 0h00 để chia về đúng từng ngày lịch.
+     * Đầu vào: Khoảng thời gian Span cần tách.
+     * Kết quả: Danh sách các Span con bất biến, mỗi Span nằm trọn trong một ngày.
      */
     public static List<Span> splitByDay(Span span) {
         List<Span> parts = new ArrayList<>();
@@ -60,8 +78,14 @@ public final class OvertimeAllocationCalculator {
      * @param regularSchedule   planned regular intervals (blocked: a minute is
      *                          never regular AND OT)
      */
+    /**
+     * Chức năng: Phân bổ số phút OT hợp lệ và phần vượt trần cho từng ngày từ giờ thực tế, khung giờ duyệt, khoảng nghỉ và lịch thường.
+     * Đầu vào: actual (giờ thực tế), approved (khung đã duyệt), detailedBreaks/totalBreakMinutes (thông tin nghỉ), regularSchedule (ca thường), context (dữ liệu công trong ngày).
+     * Xử lý & Kết quả: Tách OT theo ngày, trừ thời gian nghỉ và giờ làm thường, đối chiếu trần 720 phút/ngày rồi trả về danh sách DayAllocation.
+     */
     public static List<DayAllocation> allocate(Span actual, Span approved, List<Span> detailedBreaks,
             long totalBreakMinutes, List<Span> regularSchedule, Function<LocalDate, DayContext> context) {
+        // Kiểm tra phút nghỉ hợp lệ; nếu OT vắt qua nhiều ngày thì bắt buộc phải có khoảng nghỉ chi tiết
         if (totalBreakMinutes < 0)
             throw new IllegalArgumentException("Negative break");
         List<Span> parts = splitByDay(actual);
@@ -72,6 +96,7 @@ public final class OvertimeAllocationCalculator {
         for (Span part : parts) {
             List<Span> breaksOfDay = new ArrayList<>();
             long breakMinutes = 0;
+            // Tính tổng phút nghỉ trong ngày (hợp nhất các khoảng chi tiết hoặc lấy theo tổng phút nghỉ)
             if (detailed) {
                 for (Span b : detailedBreaks) {
                     TimeIntervalRules.intersect(part, b).ifPresent(breaksOfDay::add);
@@ -81,6 +106,7 @@ public final class OvertimeAllocationCalculator {
                 breakMinutes = Math.min(totalBreakMinutes, TimeIntervalRules.minutes(part));
             }
             long totalOnly = detailed ? 0 : breakMinutes;
+            // Tính phút OT ghi nhận được (loại trừ nghỉ và lịch thường) và phần nằm trong khung giờ đã duyệt
             long recognizable = Math.max(0,
                     TimeIntervalRules.recognizedMinutes(part, part, breaksOfDay, regularSchedule) - totalOnly);
             long withinApproved = Math.max(0,
@@ -88,6 +114,7 @@ public final class OvertimeAllocationCalculator {
             long recognizedInApproved = Math.min(withinApproved, recognizable);
             LocalDate day = part.start().toLocalDate();
             DayContext ctx = context.apply(day);
+            // Quỹ phút OT còn lại trong ngày = 720 - công thường - OT khác đã xác nhận; phần dư chuyển vào overflow
             long capacity = Math.max(0,
                     OvertimePolicy.DAILY_NET_MINUTES_LIMIT - ctx.regularNetMinutes() - ctx.otherConfirmedOtMinutes());
             long valid = Math.min(recognizedInApproved, capacity);
@@ -99,6 +126,11 @@ public final class OvertimeAllocationCalculator {
 
     /**
      * Minutes covered by the union of intervals (overlaps are not double counted).
+     */
+    /**
+     * Chức năng: Tính tổng số phút của hợp (union) các khoảng thời gian, tự động gộp phần chồng lấn để không đếm trùng.
+     * Đầu vào: Danh sách các Span.
+     * Kết quả: Tổng số phút không trùng lặp.
      */
     public static long unionMinutes(List<Span> spans) {
         List<Span> sorted = new ArrayList<>(spans);
@@ -119,6 +151,11 @@ public final class OvertimeAllocationCalculator {
      * Net minutes of [start,end) that fall in {@code day}, with the break spread
      * proportionally.
      */
+    /**
+     * Chức năng: Tính số phút làm việc thuần (đã trừ nghỉ theo tỷ lệ thời lượng) thuộc một ngày lịch cụ thể.
+     * Đầu vào: start, end, breakMinutes và ngày day cần tính.
+     * Kết quả: Số phút làm việc thuần nằm trong ngày day (>= 0).
+     */
     public static long netMinutesInDay(LocalDateTime start, LocalDateTime end, long breakMinutes, LocalDate day) {
         if (start == null || end == null || !end.isAfter(start) || breakMinutes < 0)
             return 0;
@@ -128,6 +165,7 @@ public final class OvertimeAllocationCalculator {
         LocalDateTime e = end.isBefore(dayEnd) ? end : dayEnd;
         if (!e.isAfter(s))
             return 0;
+        // Phân bổ phút nghỉ theo tỷ lệ thời lượng nằm trong ngày so với tổng thời lượng ca
         long gross = java.time.Duration.between(start, end).toMinutes();
         long inDay = java.time.Duration.between(s, e).toMinutes();
         long brk = gross == 0 ? 0 : Math.round((double) breakMinutes * inDay / gross);

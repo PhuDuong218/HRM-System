@@ -1,0 +1,1631 @@
+<app-page-header
+  variant="directory"
+  title="Quản lý Dự án"
+  description="Điều hành toàn vòng đời dự án: phân bổ nhân sự & phụ cấp, giao đầu việc, theo dõi báo cáo tiến độ, xử lý rủi ro và kiểm soát ngân sách."
+  [resultCount]="filteredProjects.length"
+  [busy]="loading">
+  <button
+    type="button"
+    class="btn btn-primary"
+    [disabled]="savingProject"
+    (click)="openCreateModal()">
+    + {{ "Tạo dự án mới" | translate }}
+  </button>
+</app-page-header>
+
+@if (message) {
+  <div [hrmNotice]="message" noticeKind="success" class="alert alert-success" role="status">
+    {{ message | translate }}
+  </div>
+}
+@if (error) {
+  <div [hrmNotice]="error" noticeKind="error" class="alert alert-danger" role="alert">
+    {{ error | translate }}
+  </div>
+}
+
+<!-- 1. KHUNG HƯỚNG DẪN QUY TRÌNH QUẢN LÝ DỰ ÁN -->
+<section class="project-guide-banner mb-3" aria-label="Quy trình quản lý dự án">
+  <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+    <div class="d-flex align-items-center gap-2">
+      <span class="project-guide-pill">Quy trình vận hành dự án</span>
+      <span class="small text-muted">4 bước quản trị từ lúc khởi tạo đến nghiệm thu &amp; quyết toán</span>
+    </div>
+    <button
+      type="button"
+      class="btn btn-sm btn-link text-decoration-none p-0 fw-semibold"
+      (click)="showWorkflowGuide = !showWorkflowGuide">
+      {{ showWorkflowGuide ? 'Thu gọn ▲' : 'Xem hướng dẫn ▼' }}
+    </button>
+  </div>
+
+  @if (showWorkflowGuide) {
+    <div class="project-guide-steps mt-2">
+      <div class="guide-step">
+        <span class="guide-step-num">1</span>
+        <div>
+          <strong>Khởi tạo dự án</strong>
+          <small>Tạo mã, thời gian, mức ưu tiên &amp; ngân sách dự kiến.</small>
+        </div>
+      </div>
+      <span class="guide-arrow" aria-hidden="true">→</span>
+      <div class="guide-step">
+        <span class="guide-step-num">2</span>
+        <div>
+          <strong>Phân bổ nhân sự &amp; phụ cấp</strong>
+          <small>Gán Trưởng dự án/Thành viên; phụ cấp tự cộng vào bảng lương kỳ.</small>
+        </div>
+      </div>
+      <span class="guide-arrow" aria-hidden="true">→</span>
+      <div class="guide-step">
+        <span class="guide-step-num">3</span>
+        <div>
+          <strong>Giao việc &amp; Theo dõi báo cáo/phát sinh</strong>
+          <small>Cập nhật đầu việc tự tính % tiến độ; theo dõi timeline &amp; xử lý rủi ro.</small>
+        </div>
+      </div>
+      <span class="guide-arrow" aria-hidden="true">→</span>
+      <div class="guide-step">
+        <span class="guide-step-num">4</span>
+        <div>
+          <strong>Nghiệm thu &amp; Đóng dự án</strong>
+          <small>Duyệt chi phí, kiểm soát ngân sách; hoàn tất đầu việc &amp; sự cố nghiêm trọng trước khi đóng.</small>
+        </div>
+      </div>
+    </div>
+  }
+</section>
+
+<!-- 4 THẺ KPI TỔNG QUAN DỰ ÁN -->
+<section class="project-stats-grid" aria-label="Thống kê nhanh dự án">
+  <div class="project-stat-card stat-clickable" (click)="setStatusFilter('')">
+    <span class="project-stat-label">Tổng số dự án</span>
+    <p class="project-stat-value">{{ projects.length }}</p>
+  </div>
+  <div class="project-stat-card stat-active stat-clickable" (click)="setStatusFilter('DANG_THUC_HIEN')">
+    <span class="project-stat-label">Đang thực hiện</span>
+    <p class="project-stat-value text-primary">{{ countByStatus('DANG_THUC_HIEN') }}</p>
+  </div>
+  <div class="project-stat-card stat-preparing stat-clickable" (click)="setStatusFilter('CHUAN_BI')">
+    <span class="project-stat-label">Chuẩn bị</span>
+    <p class="project-stat-value text-warning-emphasis">{{ countByStatus('CHUAN_BI') }}</p>
+  </div>
+  <div class="project-stat-card stat-completed stat-clickable" (click)="setStatusFilter('HOAN_THANH')">
+    <span class="project-stat-label">Hoàn thành</span>
+    <p class="project-stat-value text-success">{{ countByStatus('HOAN_THANH') }}</p>
+  </div>
+</section>
+
+<!-- BỘ LỌC & TÌM KIẾM DỰ ÁN -->
+<section class="surface mb-4">
+  <form (ngSubmit)="applyFilters()">
+    <div class="row g-3 align-items-end">
+      <div class="col-12 col-md-5">
+        <label class="form-label" for="proj-keyword">{{ "Tìm kiếm dự án" | translate }}</label>
+        <input
+          id="proj-keyword"
+          name="keyword"
+          type="search"
+          class="form-control"
+          [(ngModel)]="filterKeyword"
+          (ngModelChange)="page = 0"
+          placeholder="Nhập mã dự án, tên dự án hoặc mô tả..." />
+      </div>
+      <div class="col-12 col-md-3">
+        <label class="form-label" for="proj-status">{{ "Trạng thái" | translate }}</label>
+        <select
+          id="proj-status"
+          name="status"
+          class="form-select"
+          [(ngModel)]="filterStatus"
+          (ngModelChange)="page = 0">
+          <option value="">Tất cả trạng thái ({{ projects.length }})</option>
+          @for (st of statusOptions; track st) {
+            <option [value]="st">{{ getStatusMeta(st).label }} ({{ countByStatus(st) }})</option>
+          }
+        </select>
+      </div>
+      <div class="col-12 col-md-4 d-flex gap-2 flex-wrap">
+        <button type="submit" class="btn btn-primary" [disabled]="loading">
+          {{ "Tìm kiếm" | translate }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          [disabled]="loading || (!filterKeyword && !filterStatus)"
+          (click)="resetFilters()">
+          {{ "Xóa lọc" | translate }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          [disabled]="loading"
+          (click)="loadProjects()">
+          {{ "Tải lại" | translate }}
+        </button>
+      </div>
+    </div>
+
+    <div class="status-pill-group mt-3 pt-3 border-top">
+      <span class="small fw-semibold text-muted me-1">Lọc nhanh trạng thái:</span>
+      <button
+        type="button"
+        class="status-pill-btn"
+        [class.active]="filterStatus === ''"
+        (click)="setStatusFilter('')">
+        Tất cả ({{ projects.length }})
+      </button>
+      @for (st of statusOptions; track st) {
+        <button
+          type="button"
+          class="status-pill-btn"
+          [class.active]="filterStatus === st"
+          (click)="setStatusFilter(st)">
+          {{ getStatusMeta(st).label }} ({{ countByStatus(st) }})
+        </button>
+      }
+    </div>
+  </form>
+</section>
+
+<!-- BỐ CỤC MAIN - SUBFORM ĐA TAB -->
+<app-record-workspace
+  [open]="!!selectedProject"
+  [busy]="isWorkspaceBusy"
+  (dismiss)="closeDetail()">
+
+  <!-- MAIN FORM: BẢNG DANH SÁCH DỰ ÁN -->
+  <section recordList class="surface module-list">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+      <div>
+        <h2 class="h5 mb-0">{{ "Danh sách dự án" | translate }}</h2>
+        <small class="text-muted">
+          Bấm vào một dòng dự án để mở khung điều hành đa tab (Nhân sự, Công việc, Báo cáo/Phát sinh, Ngân sách).
+        </small>
+      </div>
+      <span class="badge text-bg-light border text-secondary">
+        {{ filteredProjects.length }} / {{ projects.length }} dự án
+      </span>
+    </div>
+
+    @if (loading) {
+      <p role="status" class="text-muted py-3">{{ "Đang tải danh sách dự án…" | translate }}</p>
+    } @else if (filteredProjects.length === 0) {
+      <div class="text-center py-4 text-muted">
+        <p class="mb-2">
+          {{ projects.length === 0 ? 'Chưa có dự án nào trong hệ thống.' : 'Không có dự án phù hợp với bộ lọc hiện tại.' }}
+        </p>
+        @if (projects.length === 0) {
+          <button type="button" class="btn btn-sm btn-primary" (click)="openCreateModal()">
+            + Tạo dự án đầu tiên
+          </button>
+        } @else {
+          <button type="button" class="btn btn-sm btn-outline-secondary" (click)="resetFilters()">
+            Hiển thị tất cả dự án
+          </button>
+        }
+      </div>
+    } @else {
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th class="text-center" style="width: 52px;">STT</th>
+              <th>Mã dự án</th>
+              <th>Tên dự án</th>
+              @if (!selectedProject) {
+                <th>Tiến độ</th>
+                <th class="text-center">Nhân sự</th>
+              }
+              <th>Trạng thái</th>
+              <th class="text-end">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (p of pagedProjects; track p.projectId; let idx = $index) {
+              @let meta = getStatusMeta(p.status);
+              @let prio = getPriorityMeta(p.priority);
+              <tr
+                style="cursor: pointer;"
+                (appRowView)="selectProject(p)"
+                [rowViewDisabled]="isWorkspaceBusy"
+                [class.selected-row]="selectedProject?.projectId === p.projectId"
+                [appSelectedRowScroll]="selectedProject?.projectId === p.projectId ? 'view' : null">
+                <td class="text-center text-muted fw-semibold" data-label="STT">
+                  {{ page * pageSize + idx + 1 }}
+                </td>
+                <td class="fw-bold text-nowrap" data-label="Mã dự án">
+                  <code>{{ p.projectCode }}</code>
+                  <div class="mt-1">
+                    <span class="priority-badge" [class]="prio.badgeClass">{{ prio.label }}</span>
+                  </div>
+                </td>
+                <td data-label="Tên dự án">
+                  <div class="fw-semibold text-dark">{{ p.projectName }}</div>
+                  @if (p.description) {
+                    <small class="text-muted d-block text-truncate" style="max-width: 260px;">
+                      {{ p.description }}
+                    </small>
+                  }
+                  <small class="text-muted d-block mt-1">
+                    {{ formatDate(p.startDate) }} → {{ p.endDate ? formatDate(p.endDate) : 'Đang mở' }}
+                    @if (selectedProject) {
+                      · <strong>{{ p.progressPercent ?? 0 }}%</strong>
+                      @if (p.activeMemberCount !== undefined) {
+                        · {{ p.activeMemberCount }} NV
+                      }
+                    }
+                  </small>
+                </td>
+                @if (!selectedProject) {
+                  <td style="min-width: 130px;" data-label="Tiến độ">
+                    <div class="d-flex justify-content-between small mb-1">
+                      <span class="fw-semibold text-primary">{{ p.progressPercent ?? 0 }}%</span>
+                      @if (p.totalTaskCount) {
+                        <span class="text-muted">{{ p.completedTaskCount ?? 0 }}/{{ p.totalTaskCount }} việc</span>
+                      }
+                    </div>
+                    <div class="progress project-mini-progress" role="progressbar" [attr.aria-valuenow]="p.progressPercent ?? 0" aria-valuemin="0" aria-valuemax="100">
+                      <div class="progress-bar" [style.width.%]="p.progressPercent ?? 0"></div>
+                    </div>
+                  </td>
+                  <td class="text-center" data-label="Nhân sự">
+                    @if (p.activeMemberCount !== undefined) {
+                      <span class="badge text-bg-light border text-primary">
+                        {{ p.activeMemberCount }} NV
+                      </span>
+                    } @else {
+                      <span class="text-muted small">—</span>
+                    }
+                  </td>
+                }
+                <td data-label="Trạng thái">
+                  <span class="project-status-badge" [class]="meta.badgeClass">
+                    <span class="project-status-dot" [style.background]="meta.dotColor"></span>
+                    {{ meta.label }}
+                  </span>
+                </td>
+                <td class="text-end action-cell text-nowrap" data-label="Thao tác">
+                  <button
+                    type="button"
+                    class="btn btn-sm me-1"
+                    [class.btn-primary]="selectedProject?.projectId === p.projectId"
+                    [class.btn-outline-primary]="selectedProject?.projectId !== p.projectId"
+                    (click)="selectProject(p); $event.stopPropagation()">
+                    {{ selectedProject?.projectId === p.projectId ? 'Đang xem' : 'Điều hành' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline-secondary"
+                    (click)="openEditModal(p, $event)">
+                    Sửa
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (totalPages > 1) {
+        <div class="pt-3">
+          <app-pagination
+            [page]="page"
+            [pages]="totalPages"
+            [busy]="loading"
+            (pageChange)="page = $event" />
+        </div>
+      }
+    }
+  </section>
+
+  <!-- SUBFORM BÊN CẠNH: CHI TIẾT DỰ ÁN ĐA TAB -->
+  <div recordDetail class="project-detail-panel">
+    @if (selectedProject; as proj) {
+      @let stMeta = getStatusMeta(proj.status);
+      @let prioMeta = getPriorityMeta(proj.priority);
+
+      <!-- Header Dự án -->
+      <div class="project-detail-header">
+        <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
+          <div>
+            <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+              <code class="fw-bold">{{ proj.projectCode }}</code>
+              <span class="project-status-badge" [class]="stMeta.badgeClass">
+                <span class="project-status-dot" [style.background]="stMeta.dotColor"></span>
+                {{ stMeta.label }}
+              </span>
+              <span class="priority-badge" [class]="prioMeta.badgeClass">
+                Ưu tiên: {{ prioMeta.label }}
+              </span>
+            </div>
+            <h2 class="h5 fw-bold text-primary mb-1">{{ proj.projectName }}</h2>
+            <p class="small text-muted mb-0">
+              Thời gian: <strong>{{ formatDate(proj.startDate) }}</strong> →
+              <strong>{{ proj.endDate ? formatDate(proj.endDate) : 'Chưa xác định' }}</strong>
+              · Ngân sách: <strong class="text-dark">{{ formatMoney(proj.budgetAmount ?? 0) }}</strong>
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-outline-primary"
+            (click)="openEditModal(proj)">
+            ✏️ Cập nhật dự án
+          </button>
+        </div>
+
+        @if (proj.description) {
+          <p class="small text-body-secondary mt-2 mb-0" style="white-space: pre-wrap;">
+            {{ proj.description }}
+          </p>
+        }
+      </div>
+
+      <!-- THANH ĐIỀU HƯỚNG 4 TAB TRỰC QUAN -->
+      <ul class="nav nav-tabs project-detail-tabs mb-3" role="tablist">
+        <li class="nav-item" role="presentation">
+          <button
+            type="button"
+            class="nav-link"
+            [class.active]="activeTab === 'members'"
+            role="tab"
+            [attr.aria-selected]="activeTab === 'members'"
+            (click)="switchTab('members')">
+            Nhân sự &amp; Phụ cấp
+            <span class="tab-count">{{ activeMembers.length }}</span>
+          </button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button
+            type="button"
+            class="nav-link"
+            [class.active]="activeTab === 'tasks'"
+            role="tab"
+            [attr.aria-selected]="activeTab === 'tasks'"
+            (click)="switchTab('tasks')">
+            Công việc &amp; Bàn giao
+            <span class="tab-count">{{ proj.progressPercent ?? 0 }}%</span>
+          </button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button
+            type="button"
+            class="nav-link"
+            [class.active]="activeTab === 'reports_issues'"
+            role="tab"
+            [attr.aria-selected]="activeTab === 'reports_issues'"
+            (click)="switchTab('reports_issues')">
+            Báo cáo &amp; Phát sinh
+            @if ((proj.openIssueCount ?? 0) > 0) {
+              <span class="tab-count tab-count-danger">{{ proj.openIssueCount }}</span>
+            }
+          </button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button
+            type="button"
+            class="nav-link"
+            [class.active]="activeTab === 'expenses'"
+            role="tab"
+            [attr.aria-selected]="activeTab === 'expenses'"
+            (click)="switchTab('expenses')">
+            Ngân sách &amp; Chi phí
+          </button>
+        </li>
+      </ul>
+
+      <!-- =================================================================== -->
+      <!-- TAB 1: NHÂN SỰ & PHỤ CẤP                                            -->
+      <!-- =================================================================== -->
+      @if (activeTab === 'members') {
+        <div class="project-meta-grid">
+          <div class="project-meta-box">
+            <small>Nhân sự đang tham gia</small>
+            <strong class="text-primary">{{ activeMembers.length }} nhân viên</strong>
+          </div>
+          <div class="project-meta-box">
+            <small>Trưởng dự án</small>
+            <strong>{{ activeProjectLead ? activeProjectLead.fullName : 'Chưa phân công' }}</strong>
+          </div>
+          <div class="project-meta-box">
+            <small>Tổng phụ cấp / tháng</small>
+            <strong class="text-success">{{ formatMoney(totalActiveMonthlyAllowance) }}</strong>
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <div>
+            <h3 class="h6 fw-bold mb-0">Nhân sự tham gia dự án</h3>
+            <small class="text-muted">Phân công vai trò, phụ cấp hàng tháng và ghi nhận ngày rời dự án.</small>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm"
+            [class.btn-primary]="!showAddMemberForm"
+            [class.btn-outline-secondary]="showAddMemberForm"
+            [disabled]="savingMember || leavingSaving"
+            (click)="toggleAddMemberForm()">
+            {{ showAddMemberForm ? '✕ Đóng form thêm' : '+ Thêm nhân viên' }}
+          </button>
+        </div>
+
+        @if (showAddMemberForm) {
+          <form class="member-form-box" (ngSubmit)="saveNewMember()">
+            <div class="fw-bold text-primary small text-uppercase mb-2">
+              Thêm nhân viên vào dự án {{ proj.projectCode }}
+            </div>
+
+            @if (employeesError) {
+              <div class="alert alert-warning py-2 small mb-2">
+                {{ employeesError }}
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-2" (click)="loadEmployees()">Thử lại</button>
+              </div>
+            }
+            @if (memberFormError) {
+              <div class="alert alert-danger py-2 small mb-2" role="alert">{{ memberFormError }}</div>
+            }
+
+            <div class="row g-2">
+              <div class="col-12">
+                <label class="form-label mb-1" for="pm-emp-search">Tìm nhanh nhân viên (đang làm việc)</label>
+                <input
+                  id="pm-emp-search"
+                  name="employeeSearch"
+                  type="search"
+                  class="form-control form-control-sm mb-2"
+                  [(ngModel)]="employeeSearch"
+                  [disabled]="savingMember || employeesLoading"
+                  placeholder="Gõ mã NV, họ tên hoặc phòng ban để lọc danh sách bên dưới..." />
+                <select
+                  id="pm-emp"
+                  name="employeeId"
+                  class="form-select form-select-sm"
+                  required
+                  [(ngModel)]="memberForm.employeeId"
+                  [disabled]="savingMember || employeesLoading">
+                  <option [ngValue]="0">
+                    — Chọn nhân viên ({{ availableEmployees.length }} nhân sự khả dụng) —
+                  </option>
+                  @for (emp of availableEmployees; track emp.employeeId) {
+                    <option [ngValue]="emp.employeeId">{{ employeeOptionLabel(emp) }}</option>
+                  }
+                </select>
+              </div>
+
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pm-role">Vai trò trong dự án *</label>
+                <select
+                  id="pm-role"
+                  name="projectRole"
+                  class="form-select form-select-sm"
+                  required
+                  [(ngModel)]="memberForm.projectRole"
+                  [disabled]="savingMember">
+                  @for (r of roleOptions; track r) {
+                    <option [value]="r">{{ roleLabel(r) }}</option>
+                  }
+                </select>
+              </div>
+
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pm-joined">Ngày tham gia *</label>
+                <input
+                  id="pm-joined"
+                  name="joinedDate"
+                  type="date"
+                  class="form-control form-control-sm"
+                  required
+                  [(ngModel)]="memberForm.joinedDate"
+                  [disabled]="savingMember" />
+              </div>
+
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pm-allowance">Phụ cấp dự án / tháng (VNĐ) *</label>
+                <input
+                  id="pm-allowance"
+                  name="monthlyAllowance"
+                  type="number"
+                  min="0"
+                  step="50000"
+                  class="form-control form-control-sm"
+                  required
+                  [(ngModel)]="memberForm.monthlyAllowance"
+                  [disabled]="savingMember" />
+                <div class="form-text mt-1">
+                  Hiển thị: <strong class="text-success">{{ formatMoney(memberForm.monthlyAllowance) }}</strong> / tháng
+                </div>
+              </div>
+
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pm-note">Ghi chú phân công</label>
+                <input
+                  id="pm-note"
+                  name="note"
+                  type="text"
+                  maxlength="500"
+                  class="form-control form-control-sm"
+                  [(ngModel)]="memberForm.note"
+                  [disabled]="savingMember"
+                  placeholder="VD: Phụ trách module chính..." />
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-end gap-2 mt-3">
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-secondary"
+                [disabled]="savingMember"
+                (click)="toggleAddMemberForm()">
+                Hủy
+              </button>
+              <button type="submit" class="btn btn-sm btn-primary" [disabled]="savingMember">
+                {{ savingMember ? 'Đang lưu…' : 'Lưu phân công' }}
+              </button>
+            </div>
+          </form>
+        }
+
+        @if (leavingMember; as lm) {
+          <form class="leave-confirm-box" (ngSubmit)="confirmLeaveMember()">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <strong class="small text-warning-emphasis">
+                Kết thúc tham gia dự án: {{ lm.fullName }} ({{ lm.employeeCode }})
+              </strong>
+              <button
+                type="button"
+                class="btn-close btn-sm"
+                aria-label="Đóng"
+                [disabled]="leavingSaving"
+                (click)="cancelLeaveMember()"></button>
+            </div>
+            <p class="small text-muted mb-2">
+              Ngày bắt đầu tham gia: <strong>{{ formatDate(lm.joinedDate) }}</strong> ·
+              Vai trò: <strong>{{ roleLabel(lm.projectRole) }}</strong>
+            </p>
+
+            @if (leaveError) {
+              <div class="alert alert-danger py-1 px-2 small mb-2" role="alert">{{ leaveError }}</div>
+            }
+
+            <div class="row g-2">
+              <div class="col-sm-5">
+                <label class="form-label mb-1" for="pm-leave-date">Ngày rời dự án *</label>
+                <input
+                  id="pm-leave-date"
+                  name="leaveDate"
+                  type="date"
+                  class="form-control form-control-sm"
+                  required
+                  [min]="lm.joinedDate"
+                  [(ngModel)]="leaveDate"
+                  [disabled]="leavingSaving" />
+              </div>
+              <div class="col-sm-7">
+                <label class="form-label mb-1" for="pm-leave-note">Ghi chú / Lý do rời dự án</label>
+                <input
+                  id="pm-leave-note"
+                  name="leaveNote"
+                  type="text"
+                  maxlength="500"
+                  class="form-control form-control-sm"
+                  [(ngModel)]="leaveNote"
+                  [disabled]="leavingSaving"
+                  placeholder="VD: Hoàn thành hạng mục, chuyển dự án khác..." />
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-end gap-2 mt-3">
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-secondary"
+                [disabled]="leavingSaving"
+                (click)="cancelLeaveMember()">
+                Hủy
+              </button>
+              <button type="submit" class="btn btn-sm btn-danger" [disabled]="leavingSaving">
+                {{ leavingSaving ? 'Đang lưu…' : 'Xác nhận kết thúc tham gia' }}
+              </button>
+            </div>
+          </form>
+        }
+
+        <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Lọc nhân sự dự án">
+            <button
+              type="button"
+              class="btn"
+              [class.btn-primary]="memberFilterTab === 'active'"
+              [class.btn-outline-primary]="memberFilterTab !== 'active'"
+              (click)="memberFilterTab = 'active'">
+              Đang tham gia ({{ activeMembers.length }})
+            </button>
+            <button
+              type="button"
+              class="btn"
+              [class.btn-primary]="memberFilterTab === 'all'"
+              [class.btn-outline-primary]="memberFilterTab !== 'all'"
+              (click)="memberFilterTab = 'all'">
+              Tất cả lịch sử ({{ members.length }})
+            </button>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-outline-secondary"
+            [disabled]="membersLoading"
+            (click)="loadMembers(proj.projectId)">
+            Tải lại
+          </button>
+        </div>
+
+        @if (membersLoading) {
+          <p class="small text-muted py-3" role="status">Đang tải danh sách nhân sự dự án…</p>
+        } @else if (membersError) {
+          <div class="alert alert-danger py-2 small" role="alert">{{ membersError }}</div>
+        } @else if (displayedMembers.length === 0) {
+          <div class="p-3 text-center text-muted bg-light rounded border small">
+            {{
+              memberFilterTab === 'active'
+                ? 'Chưa có nhân sự nào đang tham gia dự án này. Bấm "+ Thêm nhân viên" để phân công.'
+                : 'Chưa có lịch sử nhân sự nào cho dự án này.'
+            }}
+          </div>
+        } @else {
+          <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th>Nhân viên</th>
+                  <th>Vai trò</th>
+                  <th class="text-end">Phụ cấp / tháng</th>
+                  <th>Thời gian</th>
+                  <th class="text-end">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (m of displayedMembers; track m.projectMemberId) {
+                  <tr [class.table-secondary]="!!m.leftDate">
+                    <td>
+                      <div class="fw-semibold">{{ m.fullName }}</div>
+                      <small class="text-muted">
+                        <code>{{ m.employeeCode }}</code>
+                        @if (m.departmentName) {
+                          · {{ m.departmentName }}
+                        }
+                      </small>
+                    </td>
+                    <td>
+                      <span
+                        [class]="m.projectRole === 'TRUONG_DU_AN' ? 'role-badge-lead' : 'role-badge-member'">
+                        {{ roleLabel(m.projectRole) }}
+                      </span>
+                    </td>
+                    <td class="text-end fw-bold text-nowrap" [class.text-success]="!m.leftDate" [class.text-muted]="!!m.leftDate">
+                      +{{ formatMoney(m.monthlyAllowance) }}
+                    </td>
+                    <td class="small text-nowrap">
+                      <div>Từ: {{ formatDate(m.joinedDate) }}</div>
+                      @if (m.leftDate) {
+                        <div class="text-danger">Rời: {{ formatDate(m.leftDate) }}</div>
+                      } @else {
+                        <span class="badge text-bg-success-subtle text-success border border-success-subtle">
+                          Đang tham gia
+                        </span>
+                      }
+                    </td>
+                    <td class="text-end text-nowrap">
+                      @if (!m.leftDate) {
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-outline-danger py-0 px-2"
+                          [disabled]="leavingSaving || savingMember"
+                          (click)="openLeaveMember(m)">
+                          Kết thúc tham gia
+                        </button>
+                      } @else {
+                        <span class="small text-muted">Đã rời</span>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+
+      <!-- =================================================================== -->
+      <!-- TAB 2: CÔNG VIỆC & SẢN PHẨM BÀN GIAO (TASKS)                        -->
+      <!-- =================================================================== -->
+      @if (activeTab === 'tasks') {
+        <div class="progress-overview-card mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <div>
+              <span class="small fw-semibold text-muted text-uppercase">Tiến độ tổng thể dự án</span>
+              <div class="small text-muted">
+                Hoàn thành <strong>{{ completedTasksCount }}</strong> / <strong>{{ tasks.length }}</strong> đầu việc
+              </div>
+            </div>
+            <span class="h4 fw-bold text-primary mb-0">{{ proj.progressPercent ?? 0 }}%</span>
+          </div>
+          <div class="progress" style="height: 10px;" role="progressbar" [attr.aria-valuenow]="proj.progressPercent ?? 0" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar bg-primary" [style.width.%]="proj.progressPercent ?? 0"></div>
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            <select
+              class="form-select form-select-sm"
+              style="width: auto;"
+              aria-label="Lọc trạng thái đầu việc"
+              [(ngModel)]="taskFilterStatus">
+              <option value="">Tất cả trạng thái ({{ tasks.length }})</option>
+              @for (st of taskStatusOptions; track st) {
+                <option [value]="st">{{ getTaskStatusMeta(st).label }}</option>
+              }
+            </select>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-secondary"
+              [disabled]="tasksLoading"
+              (click)="loadTasks(proj.projectId)">
+              Tải lại
+            </button>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm"
+            [class.btn-primary]="!showTaskForm"
+            [class.btn-outline-secondary]="showTaskForm"
+            [disabled]="savingTask"
+            (click)="showTaskForm ? closeTaskForm() : openCreateTaskForm()">
+            {{ showTaskForm ? '✕ Đóng form' : '+ Tạo đầu việc' }}
+          </button>
+        </div>
+
+        @if (showTaskForm) {
+          <form class="member-form-box" (ngSubmit)="saveTask()">
+            <div class="fw-bold text-primary small text-uppercase mb-2">
+              {{ editingTask ? 'Cập nhật đầu việc' : 'Tạo đầu việc mới' }}
+            </div>
+
+            @if (taskFormError) {
+              <div class="alert alert-danger py-2 small mb-2" role="alert">{{ taskFormError }}</div>
+            }
+
+            <div class="row g-2">
+              <div class="col-12">
+                <label class="form-label mb-1" for="pt-title">Tiêu đề đầu việc *</label>
+                <input
+                  id="pt-title"
+                  name="taskTitle"
+                  type="text"
+                  maxlength="250"
+                  class="form-control form-control-sm"
+                  required
+                  [(ngModel)]="taskForm.title"
+                  [disabled]="savingTask"
+                  placeholder="VD: Thiết kế CSDL & API thanh toán..." />
+              </div>
+
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pt-assignee">Người phụ trách</label>
+                <select
+                  id="pt-assignee"
+                  name="taskAssignee"
+                  class="form-select form-select-sm"
+                  [(ngModel)]="taskForm.assigneeId"
+                  [disabled]="savingTask">
+                  <option [ngValue]="null">— Chưa giao người phụ trách —</option>
+                  @for (m of activeMembers; track m.employeeId) {
+                    <option [ngValue]="m.employeeId">{{ m.employeeCode }} · {{ m.fullName }} ({{ roleLabel(m.projectRole) }})</option>
+                  }
+                </select>
+              </div>
+
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pt-due">Hạn chót (Due date)</label>
+                <input
+                  id="pt-due"
+                  name="taskDueDate"
+                  type="date"
+                  class="form-control form-control-sm"
+                  [(ngModel)]="taskForm.dueDate"
+                  [disabled]="savingTask" />
+              </div>
+
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pt-prio">Độ ưu tiên</label>
+                <select
+                  id="pt-prio"
+                  name="taskPriority"
+                  class="form-select form-select-sm"
+                  [(ngModel)]="taskForm.priority"
+                  [disabled]="savingTask">
+                  @for (pr of priorityOptions; track pr) {
+                    <option [value]="pr">{{ getPriorityMeta(pr).label }}</option>
+                  }
+                </select>
+              </div>
+
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pt-status">Trạng thái</label>
+                <select
+                  id="pt-status"
+                  name="taskStatus"
+                  class="form-select form-select-sm"
+                  [(ngModel)]="taskForm.status"
+                  [disabled]="savingTask">
+                  @for (st of taskStatusOptions; track st) {
+                    <option [value]="st">{{ getTaskStatusMeta(st).label }}</option>
+                  }
+                </select>
+              </div>
+
+              <div class="col-12">
+                <label class="form-label mb-1" for="pt-url">Link sản phẩm bàn giao (Deliverable URL)</label>
+                <input
+                  id="pt-url"
+                  name="taskDeliverableUrl"
+                  type="url"
+                  maxlength="500"
+                  class="form-control form-control-sm"
+                  [(ngModel)]="taskForm.deliverableUrl"
+                  [disabled]="savingTask"
+                  placeholder="https://drive.google.com/... hoặc link PR / tài liệu" />
+              </div>
+
+              <div class="col-12">
+                <label class="form-label mb-1" for="pt-desc">Mô tả chi tiết</label>
+                <textarea
+                  id="pt-desc"
+                  name="taskDescription"
+                  rows="2"
+                  maxlength="2000"
+                  class="form-control form-control-sm"
+                  [(ngModel)]="taskForm.description"
+                  [disabled]="savingTask"
+                  placeholder="Yêu cầu đầu ra, tiêu chí nghiệm thu..."></textarea>
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-end gap-2 mt-3">
+              <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="savingTask" (click)="closeTaskForm()">
+                Hủy
+              </button>
+              <button type="submit" class="btn btn-sm btn-primary" [disabled]="savingTask">
+                {{ savingTask ? 'Đang lưu…' : (editingTask ? 'Lưu thay đổi' : 'Tạo đầu việc') }}
+              </button>
+            </div>
+          </form>
+        }
+
+        @if (tasksLoading) {
+          <p class="small text-muted py-3" role="status">Đang tải danh sách đầu việc…</p>
+        } @else if (tasksError) {
+          <div class="alert alert-danger py-2 small" role="alert">{{ tasksError }}</div>
+        } @else if (filteredTasks.length === 0) {
+          <div class="p-3 text-center text-muted bg-light rounded border small">
+            Chưa có đầu việc nào. Bấm "+ Tạo đầu việc" để bắt đầu phân rã công việc cho dự án.
+          </div>
+        } @else {
+          <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th>Đầu việc &amp; Bàn giao</th>
+                  <th>Phụ trách</th>
+                  <th>Hạn chót</th>
+                  <th>Trạng thái</th>
+                  <th class="text-end">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (t of filteredTasks; track t.taskId) {
+                  @let tPrio = getPriorityMeta(t.priority);
+                  <tr>
+                    <td>
+                      <div class="fw-semibold">{{ t.title }}</div>
+                      <div class="d-flex align-items-center gap-2 flex-wrap mt-1">
+                        <span class="priority-badge" [class]="tPrio.badgeClass">{{ tPrio.label }}</span>
+                        @if (t.deliverableUrl) {
+                          <a
+                            class="small text-primary text-decoration-none fw-semibold"
+                            [href]="t.deliverableUrl"
+                            target="_blank"
+                            rel="noopener noreferrer">
+                            🔗 Sản phẩm bàn giao
+                          </a>
+                        }
+                      </div>
+                    </td>
+                    <td class="small">
+                      @if (t.assigneeName) {
+                        <div class="fw-semibold">{{ t.assigneeName }}</div>
+                        <code class="text-muted">{{ t.assigneeCode }}</code>
+                      } @else {
+                        <span class="text-muted">Chưa giao</span>
+                      }
+                    </td>
+                    <td class="small text-nowrap">
+                      @if (t.dueDate) {
+                        <span [class.text-danger]="isTaskOverdue(t)" [class.fw-bold]="isTaskOverdue(t)">
+                          {{ formatDate(t.dueDate) }}
+                        </span>
+                        @if (isTaskOverdue(t)) {
+                          <span class="badge text-bg-danger ms-1">Quá hạn</span>
+                        }
+                      } @else {
+                        <span class="text-muted">—</span>
+                      }
+                    </td>
+                    <td>
+                      <select
+                        class="form-select form-select-sm task-status-select"
+                        [ngModel]="t.status"
+                        [disabled]="updatingTaskId === t.taskId"
+                        (ngModelChange)="quickChangeTaskStatus(t, $event)">
+                        @for (st of taskStatusOptions; track st) {
+                          <option [value]="st">{{ getTaskStatusMeta(st).label }}</option>
+                        }
+                      </select>
+                    </td>
+                    <td class="text-end text-nowrap">
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-outline-secondary py-0 px-2 me-1"
+                        (click)="openEditTaskForm(t)">
+                        Sửa
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-outline-danger py-0 px-2"
+                        (click)="deleteTask(t)">
+                        Xóa
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+
+      <!-- =================================================================== -->
+      <!-- TAB 3: BÁO CÁO TIẾN ĐỘ (TIMELINE) & RỦI RO / PHÁT SINH (ISSUES)     -->
+      <!-- =================================================================== -->
+      @if (activeTab === 'reports_issues') {
+        <!-- 3A. DÒNG THỜI GIAN BÁO CÁO TIẾN ĐỘ -->
+        <div class="mb-4">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <div>
+              <h3 class="h6 fw-bold mb-0">Dòng thời gian Báo cáo tiến độ</h3>
+              <small class="text-muted">Cập nhật định kỳ từ nhóm dự án (Web &amp; Mobile).</small>
+            </div>
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="reportsLoading" (click)="loadReports(proj.projectId)">
+                Tải lại
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                [class.btn-primary]="!showReportForm"
+                [class.btn-outline-secondary]="showReportForm"
+                (click)="toggleReportForm()">
+                {{ showReportForm ? '✕ Đóng' : '+ Tạo báo cáo' }}
+              </button>
+            </div>
+          </div>
+
+          @if (showReportForm) {
+            <form class="member-form-box" (ngSubmit)="saveReport()">
+              <div class="fw-bold text-primary small text-uppercase mb-2">Ghi nhận báo cáo tiến độ</div>
+              @if (reportFormError) {
+                <div class="alert alert-danger py-2 small mb-2" role="alert">{{ reportFormError }}</div>
+              }
+              <div class="row g-2">
+                <div class="col-sm-5">
+                  <label class="form-label mb-1" for="pr-date">Ngày báo cáo *</label>
+                  <input id="pr-date" name="reportDate" type="date" class="form-control form-control-sm" required [(ngModel)]="reportForm.reportDate" [disabled]="savingReport" />
+                </div>
+                <div class="col-sm-3">
+                  <label class="form-label mb-1" for="pr-pct">Tiến độ (%) *</label>
+                  <input id="pr-pct" name="reportProgress" type="number" min="0" max="100" class="form-control form-control-sm" required [(ngModel)]="reportForm.progressPercent" [disabled]="savingReport" />
+                </div>
+                <div class="col-sm-4">
+                  <label class="form-label mb-1" for="pr-reporter">Người báo cáo</label>
+                  <select id="pr-reporter" name="reporterId" class="form-select form-select-sm" [(ngModel)]="reportForm.reporterId" [disabled]="savingReport">
+                    <option [ngValue]="null">Tài khoản hiện tại</option>
+                    @for (m of activeMembers; track m.employeeId) {
+                      <option [ngValue]="m.employeeId">{{ m.employeeCode }} · {{ m.fullName }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="col-12">
+                  <label class="form-label mb-1" for="pr-done">Công việc đã thực hiện *</label>
+                  <textarea id="pr-done" name="workDone" rows="2" maxlength="2000" class="form-control form-control-sm" required [(ngModel)]="reportForm.workDone" [disabled]="savingReport" placeholder="Nêu rõ các hạng mục đã hoàn tất..."></textarea>
+                </div>
+                <div class="col-sm-6">
+                  <label class="form-label mb-1" for="pr-next">Kế hoạch tiếp theo</label>
+                  <textarea id="pr-next" name="nextPlan" rows="2" maxlength="2000" class="form-control form-control-sm" [(ngModel)]="reportForm.nextPlan" [disabled]="savingReport" placeholder="Hạng mục triển khai tiếp theo..."></textarea>
+                </div>
+                <div class="col-sm-6">
+                  <label class="form-label mb-1" for="pr-block">Khó khăn / Vướng mắc</label>
+                  <textarea id="pr-block" name="blockers" rows="2" maxlength="1000" class="form-control form-control-sm" [(ngModel)]="reportForm.blockers" [disabled]="savingReport" placeholder="Nêu vướng mắc cần hỗ trợ (nếu có)..."></textarea>
+                </div>
+              </div>
+              <div class="d-flex justify-content-end gap-2 mt-3">
+                <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="savingReport" (click)="toggleReportForm()">Hủy</button>
+                <button type="submit" class="btn btn-sm btn-primary" [disabled]="savingReport">
+                  {{ savingReport ? 'Đang lưu…' : 'Lưu báo cáo' }}
+                </button>
+              </div>
+            </form>
+          }
+
+          @if (reportsLoading) {
+            <p class="small text-muted py-2">Đang tải báo cáo tiến độ…</p>
+          } @else if (reportsError) {
+            <div class="alert alert-danger py-2 small" role="alert">{{ reportsError }}</div>
+          } @else if (reports.length === 0) {
+            <div class="p-3 text-center text-muted bg-light rounded border small">
+              Chưa có báo cáo tiến độ nào cho dự án này.
+            </div>
+          } @else {
+            <div class="project-timeline">
+              @for (r of reports; track r.reportId) {
+                <div class="timeline-item">
+                  <div class="timeline-dot"></div>
+                  <div class="timeline-card">
+                    <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-1">
+                      <div class="small">
+                        <strong>{{ r.reporterName }}</strong>
+                        <code class="ms-1 text-muted">{{ r.reporterCode }}</code>
+                        <span class="text-muted ms-2">{{ formatDate(r.reportDate) }}</span>
+                      </div>
+                      <span class="badge text-bg-primary">{{ r.progressPercent }}%</span>
+                    </div>
+                    <div class="small mb-1"><strong>Đã thực hiện:</strong> {{ r.workDone }}</div>
+                    @if (r.nextPlan) {
+                      <div class="small text-body-secondary mb-1"><strong>Kế hoạch tiếp:</strong> {{ r.nextPlan }}</div>
+                    }
+                    @if (r.blockers) {
+                      <div class="small text-danger bg-danger-subtle border border-danger-subtle rounded px-2 py-1 mt-1">
+                        <strong>Vướng mắc:</strong> {{ r.blockers }}
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <!-- 3B. QUẢN LÝ RỦI RO & VẤN ĐỀ PHÁT SINH -->
+        <div class="pt-3 border-top">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <div>
+              <h3 class="h6 fw-bold mb-0">Rủi ro &amp; Vấn đề phát sinh</h3>
+              <small class="text-muted">Lưu ý: Không thể đóng dự án khi còn vấn đề mức <strong>Nghiêm trọng</strong> chưa giải quyết.</small>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              [class.btn-primary]="!showIssueForm"
+              [class.btn-outline-secondary]="showIssueForm"
+              (click)="toggleIssueForm()">
+              {{ showIssueForm ? '✕ Đóng' : '+ Ghi nhận phát sinh' }}
+            </button>
+          </div>
+
+          <div class="d-flex gap-2 flex-wrap mb-2">
+            <select class="form-select form-select-sm" style="width: auto;" aria-label="Lọc mức độ nghiêm trọng" [(ngModel)]="issueFilterSeverity">
+              <option value="">Tất cả mức độ</option>
+              @for (sev of issueSeverityOptions; track sev) {
+                <option [value]="sev">{{ getIssueSeverityMeta(sev).label }}</option>
+              }
+            </select>
+            <select class="form-select form-select-sm" style="width: auto;" aria-label="Lọc trạng thái vấn đề" [(ngModel)]="issueFilterStatus">
+              <option value="">Tất cả trạng thái</option>
+              @for (st of issueStatusOptions; track st) {
+                <option [value]="st">{{ getIssueStatusMeta(st).label }}</option>
+              }
+            </select>
+            <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="issuesLoading" (click)="loadIssues(proj.projectId)">
+              Tải lại
+            </button>
+          </div>
+
+          @if (showIssueForm) {
+            <form class="member-form-box" (ngSubmit)="saveIssue()">
+              <div class="fw-bold text-primary small text-uppercase mb-2">Ghi nhận rủi ro / vấn đề phát sinh</div>
+              @if (issueFormError) {
+                <div class="alert alert-danger py-2 small mb-2" role="alert">{{ issueFormError }}</div>
+              }
+              <div class="row g-2">
+                <div class="col-12">
+                  <label class="form-label mb-1" for="pi-title">Tiêu đề *</label>
+                  <input id="pi-title" name="issueTitle" type="text" maxlength="250" class="form-control form-control-sm" required [(ngModel)]="issueForm.title" [disabled]="savingIssue" placeholder="VD: Chậm tiến độ bàn giao thiết bị / Lỗi tích hợp..." />
+                </div>
+                <div class="col-sm-4">
+                  <label class="form-label mb-1" for="pi-type">Phân loại</label>
+                  <select id="pi-type" name="issueType" class="form-select form-select-sm" [(ngModel)]="issueForm.issueType" [disabled]="savingIssue">
+                    @for (tp of issueTypeOptions; track tp) {
+                      <option [value]="tp">{{ issueTypeLabels[tp] }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="col-sm-4">
+                  <label class="form-label mb-1" for="pi-sev">Mức độ nghiêm trọng</label>
+                  <select id="pi-sev" name="issueSeverity" class="form-select form-select-sm" [(ngModel)]="issueForm.severity" [disabled]="savingIssue">
+                    @for (sev of issueSeverityOptions; track sev) {
+                      <option [value]="sev">{{ getIssueSeverityMeta(sev).label }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="col-sm-4">
+                  <label class="form-label mb-1" for="pi-assignee">Người phụ trách xử lý</label>
+                  <select id="pi-assignee" name="issueAssignee" class="form-select form-select-sm" [(ngModel)]="issueForm.assigneeId" [disabled]="savingIssue">
+                    <option [ngValue]="null">— Chưa chỉ định —</option>
+                    @for (m of activeMembers; track m.employeeId) {
+                      <option [ngValue]="m.employeeId">{{ m.employeeCode }} · {{ m.fullName }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="col-12">
+                  <label class="form-label mb-1" for="pi-desc">Mô tả chi tiết</label>
+                  <textarea id="pi-desc" name="issueDesc" rows="2" maxlength="2000" class="form-control form-control-sm" [(ngModel)]="issueForm.description" [disabled]="savingIssue" placeholder="Tác động, nguyên nhân dự kiến..."></textarea>
+                </div>
+              </div>
+              <div class="d-flex justify-content-end gap-2 mt-3">
+                <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="savingIssue" (click)="toggleIssueForm()">Hủy</button>
+                <button type="submit" class="btn btn-sm btn-primary" [disabled]="savingIssue">
+                  {{ savingIssue ? 'Đang lưu…' : 'Lưu vấn đề' }}
+                </button>
+              </div>
+            </form>
+          }
+
+          @if (resolvingIssue; as ri) {
+            <form class="leave-confirm-box" (ngSubmit)="confirmResolveIssue()">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong class="small text-warning-emphasis">Cập nhật hướng xử lý: {{ ri.title }}</strong>
+                <button type="button" class="btn-close btn-sm" aria-label="Đóng" [disabled]="resolvingSaving" (click)="cancelResolveIssue()"></button>
+              </div>
+              @if (resolveError) {
+                <div class="alert alert-danger py-1 px-2 small mb-2" role="alert">{{ resolveError }}</div>
+              }
+              <div class="row g-2">
+                <div class="col-sm-6">
+                  <label class="form-label mb-1" for="ri-status">Trạng thái xử lý *</label>
+                  <select id="ri-status" name="resolveStatus" class="form-select form-select-sm" [(ngModel)]="resolveStatus" [disabled]="resolvingSaving">
+                    @for (st of issueStatusOptions; track st) {
+                      <option [value]="st">{{ getIssueStatusMeta(st).label }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="col-sm-6">
+                  <label class="form-label mb-1" for="ri-assignee">Người xử lý</label>
+                  <select id="ri-assignee" name="resolveAssignee" class="form-select form-select-sm" [(ngModel)]="resolveAssigneeId" [disabled]="resolvingSaving">
+                    <option [ngValue]="null">— Chưa chỉ định —</option>
+                    @for (m of activeMembers; track m.employeeId) {
+                      <option [ngValue]="m.employeeId">{{ m.employeeCode }} · {{ m.fullName }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="col-12">
+                  <label class="form-label mb-1" for="ri-note">Hướng xử lý / Kết quả khắc phục {{ resolveStatus === 'DA_GIAI_QUYET' ? '*' : '' }}</label>
+                  <textarea id="ri-note" name="resolveNote" rows="2" maxlength="1500" class="form-control form-control-sm" [(ngModel)]="resolveNote" [disabled]="resolvingSaving" placeholder="Ghi rõ biện pháp khắc phục hoặc kết quả đã xử lý..."></textarea>
+                </div>
+              </div>
+              <div class="d-flex justify-content-end gap-2 mt-3">
+                <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="resolvingSaving" (click)="cancelResolveIssue()">Hủy</button>
+                <button type="submit" class="btn btn-sm btn-primary" [disabled]="resolvingSaving">
+                  {{ resolvingSaving ? 'Đang lưu…' : 'Cập nhật xử lý' }}
+                </button>
+              </div>
+            </form>
+          }
+
+          @if (issuesLoading) {
+            <p class="small text-muted py-2">Đang tải danh sách vấn đề phát sinh…</p>
+          } @else if (issuesError) {
+            <div class="alert alert-danger py-2 small" role="alert">{{ issuesError }}</div>
+          } @else if (filteredIssues.length === 0) {
+            <div class="p-3 text-center text-muted bg-light rounded border small">
+              Không có rủi ro hoặc vấn đề phát sinh nào phù hợp với bộ lọc.
+            </div>
+          } @else {
+            <div class="table-responsive">
+              <table class="table table-sm table-hover align-middle mb-0">
+                <thead class="table-light">
+                  <tr>
+                    <th>Vấn đề &amp; Hướng xử lý</th>
+                    <th>Mức độ</th>
+                    <th>Trạng thái</th>
+                    <th class="text-end">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (i of filteredIssues; track i.issueId) {
+                    @let sev = getIssueSeverityMeta(i.severity);
+                    @let ist = getIssueStatusMeta(i.status);
+                    <tr>
+                      <td>
+                        <div class="fw-semibold">{{ i.title }}</div>
+                        <small class="text-muted d-block">
+                          {{ issueTypeLabels[i.issueType] }} · Báo cáo: {{ i.reportedByName }}
+                          @if (i.assigneeName) {
+                            · Xử lý: <strong>{{ i.assigneeName }}</strong>
+                          }
+                        </small>
+                        @if (i.resolutionNote) {
+                          <small class="text-success d-block mt-1">✓ Hướng xử lý: {{ i.resolutionNote }}</small>
+                        }
+                      </td>
+                      <td><span class="severity-badge" [class]="sev.badgeClass">{{ sev.label }}</span></td>
+                      <td><span class="issue-status-badge" [class]="ist.badgeClass">{{ ist.label }}</span></td>
+                      <td class="text-end text-nowrap">
+                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1" (click)="openResolveIssue(i)">
+                          Xử lý
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" (click)="deleteIssue(i)">
+                          Xóa
+                        </button>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </div>
+      }
+
+      <!-- =================================================================== -->
+      <!-- TAB 4: NGÂN SÁCH & CHI PHÍ PHÁT SINH (EXPENSES)                     -->
+      <!-- =================================================================== -->
+      @if (activeTab === 'expenses') {
+        @if (expenseSummary; as es) {
+          <div class="budget-summary-grid mb-3">
+            <div class="budget-card">
+              <small>Ngân sách dự kiến</small>
+              <strong class="text-primary">{{ formatMoney(es.budgetAmount) }}</strong>
+            </div>
+            <div class="budget-card">
+              <small>Quỹ phụ cấp nhân sự / tháng</small>
+              <strong>{{ formatMoney(es.totalMonthlyAllowance) }}</strong>
+            </div>
+            <div class="budget-card">
+              <small>Chi phí phát sinh đã duyệt</small>
+              <strong class="text-warning-emphasis">{{ formatMoney(es.approvedExpenseTotal) }}</strong>
+              @if (es.pendingExpenseTotal > 0) {
+                <span class="d-block small text-muted">Chờ duyệt: {{ formatMoney(es.pendingExpenseTotal) }}</span>
+              }
+            </div>
+            <div class="budget-card" [class.budget-card-over]="es.overBudget" [class.budget-card-safe]="!es.overBudget">
+              <small>Ngân sách còn lại</small>
+              <strong [class.text-danger]="es.overBudget" [class.text-success]="!es.overBudget">
+                {{ formatMoney(es.remainingBudget) }}
+              </strong>
+              @if (es.overBudget) {
+                <span class="badge text-bg-danger mt-1">Vượt ngân sách</span>
+              }
+            </div>
+          </div>
+        }
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <div class="d-flex gap-2 align-items-center">
+            <select class="form-select form-select-sm" style="width: auto;" aria-label="Lọc trạng thái chi phí" [(ngModel)]="expenseFilterStatus">
+              <option value="">Tất cả khoản chi ({{ expenseSummary?.expenses?.length ?? 0 }})</option>
+              @for (st of expenseStatusOptions; track st) {
+                <option [value]="st">{{ getExpenseStatusMeta(st).label }}</option>
+              }
+            </select>
+            <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="expensesLoading" (click)="loadExpenses(proj.projectId)">
+              Tải lại
+            </button>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm"
+            [class.btn-primary]="!showExpenseForm"
+            [class.btn-outline-secondary]="showExpenseForm"
+            (click)="toggleExpenseForm()">
+            {{ showExpenseForm ? '✕ Đóng form' : '+ Đề xuất khoản chi' }}
+          </button>
+        </div>
+
+        @if (showExpenseForm) {
+          <form class="member-form-box" (ngSubmit)="saveExpense()">
+            <div class="fw-bold text-primary small text-uppercase mb-2">Thêm khoản chi phát sinh</div>
+            @if (expenseFormError) {
+              <div class="alert alert-danger py-2 small mb-2" role="alert">{{ expenseFormError }}</div>
+            }
+            <div class="row g-2">
+              <div class="col-sm-7">
+                <label class="form-label mb-1" for="pe-title">Tên khoản chi *</label>
+                <input id="pe-title" name="expenseTitle" type="text" maxlength="250" class="form-control form-control-sm" required [(ngModel)]="expenseForm.title" [disabled]="savingExpense" placeholder="VD: Thuê server cloud, mua bản quyền phần mềm..." />
+              </div>
+              <div class="col-sm-5">
+                <label class="form-label mb-1" for="pe-cat">Danh mục</label>
+                <input id="pe-cat" name="expenseCategory" type="text" maxlength="100" class="form-control form-control-sm" [(ngModel)]="expenseForm.category" [disabled]="savingExpense" placeholder="Hạ tầng / Công tác / Thiết bị..." />
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pe-amt">Số tiền (VNĐ) *</label>
+                <input id="pe-amt" name="expenseAmount" type="number" min="1" step="10000" class="form-control form-control-sm" required [(ngModel)]="expenseForm.amount" [disabled]="savingExpense" />
+                <div class="form-text mt-1">Hiển thị: <strong>{{ formatMoney(expenseForm.amount) }}</strong></div>
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label mb-1" for="pe-date">Ngày phát sinh *</label>
+                <input id="pe-date" name="expenseDate" type="date" class="form-control form-control-sm" required [(ngModel)]="expenseForm.expenseDate" [disabled]="savingExpense" />
+              </div>
+              <div class="col-12">
+                <label class="form-label mb-1" for="pe-note">Ghi chú / Chứng từ</label>
+                <input id="pe-note" name="expenseNote" type="text" maxlength="1000" class="form-control form-control-sm" [(ngModel)]="expenseForm.note" [disabled]="savingExpense" placeholder="Số hóa đơn, mục đích chi..." />
+              </div>
+            </div>
+            <div class="d-flex justify-content-end gap-2 mt-3">
+              <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="savingExpense" (click)="toggleExpenseForm()">Hủy</button>
+              <button type="submit" class="btn btn-sm btn-primary" [disabled]="savingExpense">
+                {{ savingExpense ? 'Đang lưu…' : 'Gửi đề xuất chi' }}
+              </button>
+            </div>
+          </form>
+        }
+
+        @if (rejectingExpense; as re) {
+          <form class="leave-confirm-box" (ngSubmit)="confirmRejectExpense()">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <strong class="small text-danger">Từ chối khoản chi: {{ re.title }} ({{ formatMoney(re.amount) }})</strong>
+              <button type="button" class="btn-close btn-sm" aria-label="Đóng" (click)="cancelRejectExpense()"></button>
+            </div>
+            @if (rejectError) {
+              <div class="alert alert-danger py-1 px-2 small mb-2" role="alert">{{ rejectError }}</div>
+            }
+            <label class="form-label mb-1" for="pe-reject-reason">Lý do từ chối *</label>
+            <input id="pe-reject-reason" name="rejectReason" type="text" maxlength="500" class="form-control form-control-sm" required [(ngModel)]="rejectReason" placeholder="Nêu rõ lý do từ chối khoản chi..." />
+            <div class="d-flex justify-content-end gap-2 mt-2">
+              <button type="button" class="btn btn-sm btn-outline-secondary" (click)="cancelRejectExpense()">Hủy</button>
+              <button type="submit" class="btn btn-sm btn-danger" [disabled]="expenseActionSavingId === re.expenseId">
+                {{ expenseActionSavingId === re.expenseId ? 'Đang xử lý…' : 'Xác nhận từ chối' }}
+              </button>
+            </div>
+          </form>
+        }
+
+        @if (expensesLoading) {
+          <p class="small text-muted py-3">Đang tải thông tin ngân sách &amp; chi phí…</p>
+        } @else if (expensesError) {
+          <div class="alert alert-danger py-2 small" role="alert">{{ expensesError }}</div>
+        } @else if (filteredExpenses.length === 0) {
+          <div class="p-3 text-center text-muted bg-light rounded border small">
+            Chưa có khoản chi phát sinh nào trong dự án.
+          </div>
+        } @else {
+          <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th>Khoản chi</th>
+                  <th class="text-end">Số tiền</th>
+                  <th>Ngày chi</th>
+                  <th>Trạng thái</th>
+                  <th class="text-end">Duyệt / Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (e of filteredExpenses; track e.expenseId) {
+                  @let est = getExpenseStatusMeta(e.status);
+                  <tr>
+                    <td>
+                      <div class="fw-semibold">{{ e.title }}</div>
+                      <small class="text-muted d-block">
+                        @if (e.category) { <span class="badge text-bg-light border me-1">{{ e.category }}</span> }
+                        {{ e.note || '' }}
+                      </small>
+                    </td>
+                    <td class="text-end fw-bold text-nowrap">{{ formatMoney(e.amount) }}</td>
+                    <td class="small text-nowrap">{{ formatDate(e.expenseDate) }}</td>
+                    <td><span class="expense-status-badge" [class]="est.badgeClass">{{ est.label }}</span></td>
+                    <td class="text-end text-nowrap">
+                      @if (e.status === 'CHO_DUYET') {
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-success py-0 px-2 me-1"
+                          [disabled]="expenseActionSavingId === e.expenseId"
+                          (click)="approveExpense(e)">
+                          Duyệt
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-outline-danger py-0 px-2 me-1"
+                          [disabled]="expenseActionSavingId === e.expenseId"
+                          (click)="openRejectExpense(e)">
+                          Từ chối
+                        </button>
+                      }
+                      @if (e.status !== 'DA_DUYET') {
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-outline-secondary py-0 px-2"
+                          [disabled]="expenseActionSavingId === e.expenseId"
+                          (click)="deleteExpense(e)">
+                          Xóa
+                        </button>
+                      } @else {
+                        <span class="small text-muted">Đã chốt</span>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+    }
+  </div>
+</app-record-workspace>
+
+<!-- MODAL TẠO MỚI / CẬP NHẬT THÔNG TIN DỰ ÁN -->
+@if (showProjectModal) {
+  <div class="project-modal-backdrop" (click)="closeProjectModal()">
+    <div
+      class="project-modal-card"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="project-modal-title"
+      (click)="$event.stopPropagation()">
+      <div class="project-modal-header">
+        <h2 id="project-modal-title">
+          {{ editingProject ? 'Cập nhật thông tin dự án' : 'Tạo dự án mới' }}
+        </h2>
+        <button
+          type="button"
+          class="project-modal-close"
+          aria-label="Đóng"
+          [disabled]="savingProject"
+          (click)="closeProjectModal()">
+          ×
+        </button>
+      </div>
+
+      <form (ngSubmit)="saveProject()">
+        <div class="project-modal-body">
+          @if (projectFormError) {
+            <div class="alert alert-danger py-2 small mb-3" role="alert">{{ projectFormError }}</div>
+          }
+
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label" for="pm-code">Mã dự án *</label>
+              <input
+                id="pm-code"
+                name="projectCode"
+                type="text"
+                maxlength="50"
+                class="form-control"
+                required
+                [(ngModel)]="projectForm.projectCode"
+                [disabled]="savingProject || !!editingProject"
+                placeholder="VD: DA-2026-01" />
+              <div class="form-text">
+                {{ editingProject ? 'Cố định sau khi tạo.' : 'Không dấu, số, - hoặc _.' }}
+              </div>
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label" for="pm-status">Trạng thái *</label>
+              <select
+                id="pm-status"
+                name="status"
+                class="form-select"
+                required
+                [(ngModel)]="projectForm.status"
+                [disabled]="savingProject">
+                @for (st of statusOptions; track st) {
+                  <option [value]="st">{{ getStatusMeta(st).label }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label" for="pm-priority">Mức độ ưu tiên</label>
+              <select
+                id="pm-priority"
+                name="priority"
+                class="form-select"
+                [(ngModel)]="projectForm.priority"
+                [disabled]="savingProject">
+                @for (pr of priorityOptions; track pr) {
+                  <option [value]="pr">{{ getPriorityMeta(pr).label }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="col-12">
+              <label class="form-label" for="pm-name">Tên dự án *</label>
+              <input
+                id="pm-name"
+                name="projectName"
+                type="text"
+                maxlength="200"
+                class="form-control"
+                required
+                [(ngModel)]="projectForm.projectName"
+                [disabled]="savingProject"
+                placeholder="Nhập tên dự án..." />
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label" for="pm-start">Ngày bắt đầu *</label>
+              <input
+                id="pm-start"
+                name="startDate"
+                type="date"
+                class="form-control"
+                required
+                [(ngModel)]="projectForm.startDate"
+                [disabled]="savingProject" />
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label" for="pm-end">Ngày kết thúc</label>
+              <input
+                id="pm-end"
+                name="endDate"
+                type="date"
+                class="form-control"
+                [min]="projectForm.startDate || null"
+                [(ngModel)]="projectForm.endDate"
+                [disabled]="savingProject" />
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label" for="pm-budget">Ngân sách dự kiến (VNĐ)</label>
+              <input
+                id="pm-budget"
+                name="budgetAmount"
+                type="number"
+                min="0"
+                step="500000"
+                class="form-control"
+                [(ngModel)]="projectForm.budgetAmount"
+                [disabled]="savingProject" />
+              <div class="form-text">{{ formatMoney(projectForm.budgetAmount) }}</div>
+            </div>
+
+            <div class="col-12">
+              <label class="form-label" for="pm-desc">Mô tả dự án</label>
+              <textarea
+                id="pm-desc"
+                name="description"
+                rows="3"
+                maxlength="1000"
+                class="form-control"
+                [(ngModel)]="projectForm.description"
+                [disabled]="savingProject"
+                placeholder="Mục tiêu, phạm vi triển khai hoặc ghi chú cho dự án..."></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="project-modal-footer">
+          <button
+            type="button"
+            class="btn btn-outline-secondary"
+            [disabled]="savingProject"
+            (click)="closeProjectModal()">
+            Hủy
+          </button>
+          <button type="submit" class="btn btn-primary" [disabled]="savingProject">
+            {{ savingProject ? 'Đang lưu…' : (editingProject ? 'Lưu thay đổi' : 'Tạo dự án') }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+}

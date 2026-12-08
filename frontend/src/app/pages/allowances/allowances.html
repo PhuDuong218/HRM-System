@@ -20,12 +20,38 @@
 
 <!-- ================= TAB 1: LOẠI PHỤ CẤP ================= -->
 @if (tab === 'types') {
+  <!-- THẺ TÓM TẮT NHANH TỪNG LOẠI PHỤ CẤP ĐỂ BẤM XEM NGAY -->
+  @if (typeUsageSummaries.length > 0) {
+    <div class="row g-3 mb-3">
+      @for (sum of typeUsageSummaries; track sum.typeCode) {
+        <div class="col-md-4">
+          <div class="surface p-3 border h-100 d-flex flex-column justify-content-between" style="cursor: pointer;" (click)="viewEmployeesByType(sum.typeCode)">
+            <div>
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <span class="badge text-bg-light border text-primary">{{ sum.typeCode }}</span>
+                <span class="badge text-bg-primary">{{ sum.employeeCount }} nhân viên hưởng</span>
+              </div>
+              <h3 class="h6 fw-bold mb-1">{{ sum.typeName }}</h3>
+            </div>
+            <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top">
+              <span class="small text-muted">Tổng chi kỳ gần nhất: <strong class="text-success">{{ sum.totalAmount | number:'1.0-0' }} đ</strong></span>
+              <span class="small text-primary fw-semibold">Xem danh sách NV →</span>
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  }
+
   <app-record-workspace [open]="showTypeForm || !!selectedType" [busy]="saving" (dismiss)="closeWorkspace()">
       <section recordList class="surface module-list">
     <div class="d-flex justify-content-between align-items-center mb-3 gap-2 flex-wrap">
-      <h2 class="mb-0">{{ "Danh sách loại phụ cấp" | translate }}</h2>
+      <div>
+        <h2 class="mb-0">{{ "Danh sách loại phụ cấp" | translate }}</h2>
+        <small class="text-muted">Bấm "Xem DS nhân viên hưởng" ở bất kỳ dòng loại phụ cấp nào (Thâm niên, Điện thoại, Ăn ca...) để tra cứu ngay những nhân sự đang hưởng loại phụ cấp đó.</small>
+      </div>
       <div class="d-flex gap-2">
-        <button type="button" class="btn btn-outline-secondary" [disabled]="typesLoading || saving" (click)="loadTypes()">{{ "Tải lại" | translate }}</button>
+        <button type="button" class="btn btn-outline-secondary" [disabled]="typesLoading || saving" (click)="loadTypes(); loadOverview()">{{ "Tải lại" | translate }}</button>
         <button type="button" class="btn btn-primary" [disabled]="typesLoading || saving" (click)="openCreateType()">{{ "Thêm loại phụ cấp" | translate }}</button>
       </div>
     </div>
@@ -38,19 +64,27 @@
         <table class="table table-striped align-middle">
           <thead><tr>
             <th>{{ "Mã" | translate }}</th><th>{{ "Tên" | translate }}</th><th>{{ "Mô tả" | translate }}</th>
+            <th class="text-center">{{ "Số NV hưởng" | translate }}</th>
             <th>{{ "Chịu thuế" | translate }}</th><th>{{ "Tính đóng BHXH" | translate }}</th>
-            <th>{{ "Trạng thái" | translate }}</th><th>{{ "Thao tác" | translate }}</th>
+            <th>{{ "Trạng thái" | translate }}</th><th class="text-end">{{ "Thao tác" | translate }}</th>
           </tr></thead>
           <tbody>
             @for (t of types; track t.allowanceTypeId) {
+              @let usage = typeUsageFor(t.typeCode);
               <tr (appRowView)="openTypeDetail(t)" [rowViewDisabled]="saving"
                   [class.selected-row]="(showTypeForm && editingType?.allowanceTypeId === t.allowanceTypeId) || selectedType?.allowanceTypeId === t.allowanceTypeId"
                   [appSelectedRowScroll]="selectedType?.allowanceTypeId === t.allowanceTypeId ? 'view' : showTypeForm && editingType?.allowanceTypeId === t.allowanceTypeId ? 'edit' : null">
-                <td [attr.data-label]="'Mã' | translate">{{ t.typeCode }}</td><td [attr.data-label]="'Tên' | translate">{{ t.typeName }}</td><td [attr.data-label]="'Mô tả' | translate">{{ t.description || '—' }}</td>
+                <td [attr.data-label]="'Mã' | translate"><code>{{ t.typeCode }}</code></td>
+                <td [attr.data-label]="'Tên' | translate" class="fw-semibold">{{ t.typeName }}</td>
+                <td [attr.data-label]="'Mô tả' | translate" class="small text-muted">{{ t.description || '—' }}</td>
+                <td class="text-center" [attr.data-label]="'Số NV hưởng' | translate">
+                  <span class="badge text-bg-light border text-primary">{{ usage.employeeCount }} NV</span>
+                </td>
                 <td [attr.data-label]="'Chịu thuế' | translate">{{ (t.isTaxable ? 'Có' : 'Không') | translate }}</td>
                 <td [attr.data-label]="'Tính đóng BHXH' | translate">{{ (t.countsForSocialInsurance ? 'Có' : 'Không') | translate }}</td>
                 <td [attr.data-label]="'Trạng thái' | translate">{{ (t.isActive ? 'Đang dùng' : 'Ngừng dùng') | translate }}</td>
                 <td class="text-end action-cell" [attr.data-label]="'Thao tác' | translate">
+                  <button type="button" class="btn btn-sm btn-primary me-1" [disabled]="saving" (click)="viewEmployeesByType(t.typeCode); $event.stopPropagation()">👥 Xem DS NV hưởng</button>
                   <button type="button" class="btn btn-sm btn-outline-primary me-1" [disabled]="saving" (click)="openTypeDetail(t)">{{ "Xem chi tiết" | translate }}</button>
                   <button type="button" class="btn btn-sm btn-outline-primary me-1" [disabled]="saving" (click)="openEditType(t)">{{ "Sửa" | translate }}</button>
                   @if (t.isActive) {
@@ -146,7 +180,16 @@
   <app-record-workspace [open]="showAssignForm" [busy]="saving" (dismiss)="closeWorkspace()">
     <div recordList class="allowance-list-column module-list">
   <section class="surface mb-4">
-    <label class="form-label" for="al-emp">{{ "Nhân viên" | translate }}</label>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
+      <div>
+        <h2 class="h5 mb-1">Tra cứu &amp; Quản lý phụ cấp của từng nhân viên</h2>
+        <p class="small text-muted mb-0">Chọn phòng ban, nhân viên và loại phụ cấp (Phụ cấp thâm niên, Hỗ trợ điện thoại, Hỗ trợ Ăn ca...) để xem lịch sử hoặc gán/đổi mức phụ cấp.</p>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline-primary" (click)="setTab('overview')">
+        📊 Xem bảng tổng hợp toàn công ty theo Loại phụ cấp →
+      </button>
+    </div>
+
     @if (employeesLoading) {
       <p role="status">{{ "Đang tải danh sách nhân viên…" | translate }}</p>
     } @else if (employeesError) {
@@ -154,16 +197,85 @@
     } @else if (employees.length === 0) {
       <p class="muted">{{ "Chưa có nhân viên để chọn." | translate }}</p>
     }
-    <select id="al-emp" class="form-select" #empSel [value]="employeeId ?? ''"
-            (change)="onEmployeeChange(empSel.value)" [disabled]="employeesLoading || saving">
-      <option value="">{{ "— Chọn nhân viên —" | translate }}</option>
-      @for (e of employees; track e.employeeId) {
-        <option [value]="e.employeeId">{{ employeeLabel(e) }}</option>
+    <form (ngSubmit)="applyAssignedFilters()">
+      <div class="row g-3">
+        <div class="col-12 col-md-4">
+          <label class="form-label fw-semibold" for="al-dept">{{ "Lọc Phòng ban" | translate }}</label>
+          <select id="al-dept" name="assignedDept" class="form-select" [(ngModel)]="assignedDeptId" [disabled]="employeesLoading || saving">
+            <option [ngValue]="null">{{ "Tất cả phòng ban" | translate }}</option>
+            @for (d of departments; track d.departmentId) {
+              <option [ngValue]="d.departmentId">{{ d.departmentName }}</option>
+            }
+          </select>
+        </div>
+        <div class="col-12 col-md-4">
+          <label class="form-label fw-semibold" for="al-emp">{{ "Nhân viên" | translate }} ({{ filteredEmployeesForAssigned.length }} NV)</label>
+          <select id="al-emp" name="employee" class="form-select" [ngModel]="employeeId"
+                  (ngModelChange)="onEmployeeChange($event)" [disabled]="employeesLoading || saving">
+            <option [ngValue]="null">{{ "— Chọn nhân viên —" | translate }}</option>
+            @for (e of filteredEmployeesForAssigned; track e.employeeId) {
+              <option [ngValue]="e.employeeId">{{ employeeLabel(e) }}</option>
+            }
+          </select>
+        </div>
+        <div class="col-12 col-md-4">
+          <label class="form-label fw-semibold" for="al-type-filter">{{ "Loại phụ cấp" | translate }}</label>
+          <select id="al-type-filter" name="allowanceTypeFilter" class="form-select" [(ngModel)]="assignedFilter.typeCode" (ngModelChange)="applyAssignedFilters()">
+            <option value="">{{ "Tất cả loại phụ cấp" | translate }}</option>
+            @for (tp of allAllowanceTypeOptions; track tp.typeCode) {
+              <option [value]="tp.typeCode">{{ tp.typeName }} ({{ tp.typeCode }})</option>
+            }
+          </select>
+        </div>
+        <div class="col-12 col-md-4">
+          <label class="form-label" for="al-keyword">{{ "Từ khóa" | translate }}</label>
+          <input id="al-keyword" name="allowanceKeyword" class="form-control" type="search"
+                 [(ngModel)]="assignedFilter.keyword" (ngModelChange)="applyAssignedFilters()" [placeholder]="'Mã, tên loại phụ cấp hoặc ghi chú' | translate">
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <label class="form-label" for="al-filter-from">{{ "Từ ngày" | translate }}</label>
+          <input id="al-filter-from" name="allowanceFrom" class="form-control" type="date" [(ngModel)]="assignedFilter.from"
+                 [attr.aria-invalid]="assignedFilterError ? 'true' : null" aria-describedby="al-date-filter-help">
+        </div>
+        <div class="col-12 col-sm-6 col-md-4">
+          <label class="form-label" for="al-filter-to">{{ "Đến ngày" | translate }}</label>
+          <input id="al-filter-to" name="allowanceTo" class="form-control" type="date" [(ngModel)]="assignedFilter.to"
+                 [attr.aria-invalid]="assignedFilterError ? 'true' : null" aria-describedby="al-date-filter-help">
+        </div>
+      </div>
+
+      <!-- NÚT LỌC NHANH THEO TỪNG LOẠI PHỤ CẤP ĐANG TỒN TẠI -->
+      @if (allAllowanceTypeOptions.length > 0) {
+        <div class="d-flex align-items-center flex-wrap gap-2 mt-3 pt-2 border-top">
+          <span class="small text-muted fw-semibold">Chọn nhanh loại phụ cấp:</span>
+          <button type="button" class="btn btn-sm" [class.btn-primary]="!assignedFilter.typeCode" [class.btn-outline-secondary]="!!assignedFilter.typeCode"
+                  (click)="assignedFilter.typeCode = ''; applyAssignedFilters()">
+            Tất cả ({{ rows.length }})
+          </button>
+          @for (tp of allAllowanceTypeOptions; track tp.typeCode) {
+            <button type="button" class="btn btn-sm" [class.btn-primary]="assignedFilter.typeCode === tp.typeCode" [class.btn-outline-primary]="assignedFilter.typeCode !== tp.typeCode"
+                    (click)="assignedFilter.typeCode = assignedFilter.typeCode === tp.typeCode ? '' : tp.typeCode; applyAssignedFilters()">
+              {{ tp.typeName }}
+            </button>
+          }
+        </div>
       }
-    </select>
-    @if (employeeId) {
-      <button type="button" class="btn btn-outline-secondary mt-2" [disabled]="rowsLoading || saving" (click)="loadRows()">{{ "Tải phụ cấp" | translate }}</button>
-    }
+
+      <p id="al-date-filter-help" class="form-text mt-2 mb-0">{{ "Hiển thị khoản phụ cấp có hiệu lực trong khoảng ngày đã chọn." | translate }}</p>
+      @if (assignedFilterError) {
+        <p class="text-danger small" role="alert">{{ assignedFilterError | translate }}</p>
+      }
+      <div class="d-flex flex-wrap gap-2 mt-3">
+        <button type="submit" class="btn btn-primary" [disabled]="!employeeId || rowsLoading || saving">{{ "Tìm kiếm" | translate }}</button>
+        <button type="button" class="btn btn-outline-secondary" (click)="clearAssignedFilters()" [disabled]="saving">{{ "Xóa lọc" | translate }}</button>
+        @if (employeeId) {
+          <button type="button" class="btn btn-outline-secondary" [disabled]="rowsLoading || saving" (click)="loadRows()">{{ "Tải lại" | translate }}</button>
+          <button type="button" class="btn btn-outline-primary" [disabled]="saving" (click)="jumpToEmployeePreview(employeeId, assignedFilter.typeCode)">
+            🧮 Xem trước số tiền kỳ này của nhân viên →
+          </button>
+        }
+      </div>
+    </form>
   </section>
         <section class="surface">
     <div class="d-flex justify-content-between align-items-center mb-3 gap-2 flex-wrap">
@@ -175,13 +287,16 @@
     @if (employeeId && !canCreateForSelectedEmployee() && !employeesLoading) {
       <p class="form-text">{{ "Chỉ nhân viên đang làm việc mới được gán khoản phụ cấp mới; lịch sử vẫn có thể tra cứu." | translate }}</p>
     }
+    @let visibleRows = filteredAllowances;
     @if (!employeeId) {
       <p class="muted">{{ "Chọn nhân viên để xem phụ cấp." | translate }}</p>
     } @else if (rowsLoading) {
       <p role="status">{{ "Đang tải danh sách…" | translate }}</p>
-    } @else if (rows.length === 0) {
+    } @else if (assignedRowsLoaded && rows.length === 0) {
       <p class="muted">{{ "Nhân viên này chưa có phụ cấp nào." | translate }}</p>
-    } @else {
+    } @else if (assignedRowsLoaded && visibleRows.length === 0) {
+      <p class="muted">{{ "Không có phụ cấp phù hợp với bộ lọc." | translate }}</p>
+    } @else if (assignedRowsLoaded) {
       <div class="table-responsive">
         <table class="table table-striped align-middle">
           <thead><tr>
@@ -189,7 +304,7 @@
             <th>{{ "Cách tính" | translate }}</th><th class="text-end">{{ "Đơn giá" | translate }}</th><th>{{ "Ghi chú" | translate }}</th><th></th>
           </tr></thead>
           <tbody>
-            @for (r of rows; track r.employeeAllowanceId) {
+            @for (r of visibleRows; track r.employeeAllowanceId) {
               <tr [class.selected-row]="showAssignForm && target?.employeeAllowanceId === r.employeeAllowanceId" [appSelectedRowScroll]="showAssignForm && target?.employeeAllowanceId === r.employeeAllowanceId ? assignMode : null">
                 <td [attr.data-label]="'Loại' | translate">{{ r.typeCode }} — {{ r.typeName }}</td>
                 <td [attr.data-label]="'Từ' | translate">{{ r.effectiveFrom }}</td>
@@ -316,7 +431,18 @@
 <!-- ================= TAB 3: XEM TRƯỚC THEO KỲ ================= -->
 @if (tab === 'preview') {
   <section class="surface mb-4">
-    <label class="form-label" for="al-emp">{{ "Nhân viên" | translate }}</label>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
+      <div>
+        <h2 class="h5 mb-1">{{ "Xem trước phụ cấp theo kỳ của nhân viên" | translate }}</h2>
+        <p class="small text-muted mb-0">{{ "Chọn nhân viên, kỳ lương và loại phụ cấp để tính thử số tiền phụ cấp được hưởng trong kỳ." | translate }}</p>
+      </div>
+      @if (employeeId) {
+        <button type="button" class="btn btn-sm btn-outline-primary" (click)="jumpToEmployeeAssigned(employeeId, previewTypeCode)">
+          ✏️ Mở hồ sơ gán phụ cấp của nhân viên này →
+        </button>
+      }
+    </div>
+
     @if (employeesLoading) {
       <p role="status">{{ "Đang tải danh sách nhân viên…" | translate }}</p>
     } @else if (employeesError) {
@@ -324,30 +450,39 @@
     } @else if (employees.length === 0) {
       <p class="muted">{{ "Chưa có nhân viên để chọn." | translate }}</p>
     }
-    <select id="al-emp" class="form-select" #empSel [value]="employeeId ?? ''"
-            (change)="onEmployeeChange(empSel.value)" [disabled]="employeesLoading || saving">
-      <option value="">{{ "— Chọn nhân viên —" | translate }}</option>
-      @for (e of employees; track e.employeeId) {
-        <option [value]="e.employeeId">{{ employeeLabel(e) }}</option>
-      }
-    </select>
-  </section>
-  <section class="surface">
-    <h2>{{ "Xem trước phụ cấp theo kỳ" | translate }}</h2>
-    <p class="muted">{{ "Kết quả do backend tính; màn hình này chỉ hiển thị, không tự tính lại." | translate }}</p>
+
     <div class="row g-3 align-items-end">
-      <div class="col-md-6">
-        <label class="form-label" for="al-period">{{ "Kỳ lương" | translate }}</label>
-        <select id="al-period" class="form-select" [(ngModel)]="periodId" (ngModelChange)="onPeriodChange()"
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="al-emp-prev">{{ "Nhân viên" | translate }}</label>
+        <select id="al-emp-prev" class="form-select" #empSel [value]="employeeId ?? ''"
+                (change)="onEmployeeChange(empSel.value); runPreview()" [disabled]="employeesLoading || saving">
+          <option value="">{{ "— Chọn nhân viên —" | translate }}</option>
+          @for (e of employees; track e.employeeId) {
+            <option [value]="e.employeeId">{{ employeeLabel(e) }}</option>
+          }
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="al-period">{{ "Kỳ lương" | translate }}</label>
+        <select id="al-period" class="form-select" [(ngModel)]="periodId" (ngModelChange)="onPeriodChange(); runPreview()"
                 [disabled]="periodsLoading || previewLoading">
           <option [ngValue]="null">{{ "— Chọn kỳ —" | translate }}</option>
           @for (p of periods; track p.periodId) { <option [ngValue]="p.periodId">{{ p.periodCode }} ({{ p.periodStart }} → {{ p.periodEnd }})</option> }
         </select>
       </div>
-      <div class="col-md-3">
-        <button type="button" class="btn btn-primary"
-                [disabled]="previewLoading || periodsLoading || !employeeId || !periodId"
-                (click)="runPreview()">{{ (previewLoading ? 'Đang tính…' : 'Xem trước') | translate }}</button>
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="al-prev-type">{{ "Lọc theo Loại phụ cấp" | translate }}</label>
+        <div class="d-flex gap-2">
+          <select id="al-prev-type" class="form-select" [(ngModel)]="previewTypeCode">
+            <option value="">{{ "Tất cả loại phụ cấp" | translate }}</option>
+            @for (tp of allAllowanceTypeOptions; track tp.typeCode) {
+              <option [value]="tp.typeCode">{{ tp.typeName }} ({{ tp.typeCode }})</option>
+            }
+          </select>
+          <button type="button" class="btn btn-primary text-nowrap"
+                  [disabled]="previewLoading || periodsLoading || !employeeId || !periodId"
+                  (click)="runPreview()">{{ (previewLoading ? 'Đang tính…' : 'Tính ngay') | translate }}</button>
+        </div>
       </div>
     </div>
 
@@ -368,15 +503,15 @@
       <div class="table-responsive mt-3">
         <table class="table table-striped align-middle">
           <thead><tr>
-            <th>{{ "Loại" | translate }}</th><th>{{ "Từ" | translate }}</th><th>{{ "Đến" | translate }}</th>
+            <th>{{ "Loại phụ cấp" | translate }}</th><th>{{ "Từ" | translate }}</th><th>{{ "Đến" | translate }}</th>
             <th>{{ "Cách tính" | translate }}</th><th class="text-end">{{ "Đơn giá" | translate }}</th>
             <th class="text-end">{{ "Số đơn vị" | translate }}</th><th class="text-end">{{ "Thành tiền (chưa làm tròn)" | translate }}</th>
           </tr></thead>
           <tbody>
-            @for (l of preview.items; track l.employeeAllowanceId + '|' + l.from) {
+            @for (l of filteredPreviewItems; track l.employeeAllowanceId + '|' + l.from) {
               <tr>
                 <td>
-                  {{ l.typeCode }}
+                  <div class="fw-semibold">{{ l.typeCode }}</div>
                   <div class="small text-body-secondary">
                     {{ "Chịu thuế" | translate }}: {{ (l.isTaxable ? 'Có' : 'Không') | translate }} ·
                     {{ "Tính đóng BHXH" | translate }}: {{ (l.countsForSocialInsurance ? 'Có' : 'Không') | translate }}
@@ -400,18 +535,18 @@
                     {{ money(l.eligibleUnits) }}
                   }
                 </td>
-                <td class="text-end action-cell" [attr.data-label]="'Thao tác' | translate">{{ money(l.rawAmount) }}</td>
+                <td class="text-end action-cell fw-bold text-success" [attr.data-label]="'Thao tác' | translate">{{ money(l.rawAmount) }} đ</td>
               </tr>
             } @empty {
-              <tr><td colspan="7" class="muted">{{ "Không có khoản phụ cấp nào trong kỳ này." | translate }}</td></tr>
+              <tr><td colspan="7" class="muted">{{ "Không có khoản phụ cấp nào phù hợp trong kỳ này." | translate }}</td></tr>
             }
           </tbody>
           <tfoot><tr>
-            <th colspan="6" class="text-end">{{ "Tổng (chưa làm tròn)" | translate }}</th>
-            <th class="text-end">{{ money(preview.totalRaw) }}</th>
+            <th colspan="6" class="text-end">{{ "Tổng kỳ (chưa làm tròn)" | translate }}</th>
+            <th class="text-end">{{ money(preview.totalRaw) }} đ</th>
           </tr><tr>
             <th colspan="6" class="text-end">{{ "Tổng sau làm tròn (VND)" | translate }}</th>
-            <th class="text-end">{{ money(preview.totalRounded) }}</th>
+            <th class="text-end text-primary">{{ money(preview.totalRounded) }} đ</th>
           </tr></tfoot>
         </table>
       </div>
@@ -424,35 +559,81 @@
 @if (tab === 'overview') {
   <section class="surface mb-4">
     <div class="mb-3 pb-2 border-bottom">
-      <h2 class="h5 mb-1">Danh sách phụ cấp theo tháng &amp; tổng hợp theo phòng ban</h2>
+      <h2 class="h5 mb-1">Danh sách phụ cấp theo tháng, loại phụ cấp &amp; tổng hợp theo phòng ban</h2>
       <p class="small text-muted mb-0">
-        Chọn kỳ lương và phòng ban để xem tổng hợp quỹ phụ cấp từng bộ phận và danh sách chi tiết từng nhân viên được hưởng trong tháng.
+        Chọn <strong>Kỳ lương</strong>, <strong>Phòng ban</strong> hoặc <strong>Loại phụ cấp</strong> (Phụ cấp thâm niên, Hỗ trợ điện thoại, Hỗ trợ Ăn ca...) để xem ai đang được hưởng bao nhiêu và bấm trực tiếp để quản lý.
       </p>
     </div>
 
-    <div class="row g-3 align-items-end mb-4">
-      <div class="col-md-4">
-        <label class="form-label fw-bold mb-1">Kỳ lương:</label>
-        <select class="form-select" [(ngModel)]="overviewPeriodId" (ngModelChange)="loadOverview()">
+    <!-- THẺ CHỌN NHANH THEO LOẠI PHỤ CẤP -->
+    @if (typeUsageSummaries.length > 0) {
+      <div class="d-flex align-items-center flex-wrap gap-2 mb-3">
+        <span class="small fw-semibold text-muted">Lọc nhanh theo loại phụ cấp:</span>
+        <button type="button" class="btn btn-sm"
+                [class.btn-primary]="!overviewTypeCode"
+                [class.btn-outline-secondary]="!!overviewTypeCode"
+                (click)="overviewTypeCode = ''">
+          Tất cả loại ({{ allowanceOverview?.items?.length || 0 }} khoản)
+        </button>
+        @for (sum of typeUsageSummaries; track sum.typeCode) {
+          <button type="button" class="btn btn-sm"
+                  [class.btn-primary]="overviewTypeCode === sum.typeCode"
+                  [class.btn-outline-primary]="overviewTypeCode !== sum.typeCode"
+                  (click)="overviewTypeCode = overviewTypeCode === sum.typeCode ? '' : sum.typeCode">
+            {{ sum.typeName }} ({{ sum.employeeCount }} NV · {{ sum.totalAmount | number:'1.0-0' }} đ)
+          </button>
+        }
+      </div>
+    }
+
+    <div class="row g-3 align-items-end mb-4 p-3 bg-light rounded border">
+      <div class="col-md-3">
+        <label class="form-label fw-bold small mb-1">Kỳ lương:</label>
+        <select class="form-select form-select-sm" [(ngModel)]="overviewPeriodId" (ngModelChange)="loadOverview()">
           @for (p of periods; track p.periodId) {
             <option [ngValue]="p.periodId">{{ p.periodCode }} ({{ p.periodStart }} → {{ p.periodEnd }})</option>
           }
         </select>
       </div>
-      <div class="col-md-4">
-        <label class="form-label fw-bold mb-1">Phòng ban:</label>
-        <select class="form-select" [(ngModel)]="overviewDeptId" (ngModelChange)="loadOverview()">
+      <div class="col-md-3">
+        <label class="form-label fw-bold small mb-1">Phòng ban:</label>
+        <select class="form-select form-select-sm" [(ngModel)]="overviewDeptId" (ngModelChange)="loadOverview()">
           <option [ngValue]="null">Tất cả phòng ban</option>
           @for (d of departments; track d.departmentId) {
             <option [ngValue]="d.departmentId">{{ d.departmentName }}</option>
           }
         </select>
       </div>
-      <div class="col-md-4 text-md-end">
+      <div class="col-md-3">
+        <label class="form-label fw-bold small mb-1">Loại phụ cấp:</label>
+        <select class="form-select form-select-sm" [(ngModel)]="overviewTypeCode">
+          <option value="">Tất cả loại phụ cấp ({{ allAllowanceTypeOptions.length }} loại)</option>
+          @for (tp of allAllowanceTypeOptions; track tp.typeCode) {
+            <option [value]="tp.typeCode">{{ tp.typeName }} ({{ tp.typeCode }})</option>
+          }
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label fw-bold small mb-1">Nhân viên:</label>
+        <select class="form-select form-select-sm" [(ngModel)]="overviewEmployeeCode">
+          <option value="">Tất cả nhân viên ({{ overviewEmployeeOptions.length }} NV)</option>
+          @for (emp of overviewEmployeeOptions; track emp.employeeCode) {
+            <option [value]="emp.employeeCode">{{ emp.employeeCode }} — {{ emp.fullName }}</option>
+          }
+        </select>
+      </div>
+      <div class="col-md-6">
+        <input type="text" class="form-control form-control-sm" [(ngModel)]="overviewKeyword"
+               placeholder="🔍 Tìm nhanh theo Mã NV, Họ và tên nhân viên, Phòng ban hoặc Tên loại phụ cấp...">
+      </div>
+      <div class="col-md-6 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" (click)="resetOverviewFilters()">
+          ↺ Đặt lại bộ lọc
+        </button>
         @if (allowanceOverview) {
-          <div class="p-2 px-3 bg-light rounded border d-inline-block text-end">
-            <small class="text-muted d-block">Tổng quỹ phụ cấp kỳ {{ allowanceOverview.periodCode }}</small>
-            <strong class="text-primary fs-5">{{ allowanceOverview.totalCompanyAllowance | number:'1.0-0' }} đ</strong>
+          <div class="p-2 px-3 bg-white rounded border text-end flex-grow-1">
+            <small class="text-muted d-block">Tổng phụ cấp đang lọc ({{ filteredOverviewItems.length }} khoản)</small>
+            <strong class="text-primary fs-6">{{ filteredOverviewTotal | number:'1.0-0' }} đ</strong>
           </div>
         }
       </div>
@@ -490,7 +671,7 @@
                 <td class="text-end fw-bold text-primary">{{ dept.totalAllowanceAmount | number:'1.0-0' }} đ</td>
                 <td class="text-end">
                   <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" (click)="filterOverviewByDept(dept.departmentId)">
-                    Xem danh sách
+                    {{ overviewDeptId === dept.departmentId ? 'Đang lọc' : 'Xem danh sách' }}
                   </button>
                 </td>
               </tr>
@@ -503,12 +684,12 @@
         </table>
       </div>
 
-      <div class="d-flex justify-content-between align-items-center mb-2">
+      <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
         <h3 class="h6 fw-bold text-uppercase text-primary mb-0">
-          2. Danh sách phụ cấp nhân viên trong tháng ({{ allowanceOverview.items.length }} khoản)
+          2. Danh sách phụ cấp nhân viên trong tháng ({{ filteredOverviewItems.length }} khoản)
         </h3>
-        @if (overviewDeptId !== null) {
-          <button type="button" class="btn btn-sm btn-outline-secondary" (click)="filterOverviewByDept(null)">Xem tất cả phòng ban</button>
+        @if (overviewDeptId !== null || overviewTypeCode || overviewEmployeeCode || overviewKeyword) {
+          <button type="button" class="btn btn-sm btn-outline-secondary" (click)="resetOverviewFilters()">Hiển thị tất cả</button>
         }
       </div>
       <div class="table-responsive">
@@ -523,26 +704,35 @@
               <th>Cách tính</th>
               <th>Hiệu lực</th>
               <th class="text-end">Mức hưởng / kỳ</th>
+              <th class="text-end">Thao tác</th>
             </tr>
           </thead>
           <tbody>
-            @for (item of allowanceOverview.items; track item.employeeAllowanceId; let idx = $index) {
+            @for (item of filteredOverviewItems; track item.employeeAllowanceId; let idx = $index) {
               <tr>
                 <td class="text-center text-muted fw-semibold">{{ idx + 1 }}</td>
                 <td class="fw-bold"><code>{{ item.employeeCode }}</code></td>
                 <td class="fw-semibold">{{ item.fullName }}</td>
                 <td>{{ item.departmentName }}</td>
                 <td>
-                  <div class="fw-semibold">{{ item.allowanceName }}</div>
+                  <div class="fw-semibold">{{ item.allowanceName }} <small class="text-muted">({{ item.allowanceCode }})</small></div>
                   <small class="text-muted">{{ item.isTaxable ? 'Chịu thuế TNCN' : 'Miễn thuế' }} · {{ item.countsForSocialInsurance ? 'Tính BHXH' : 'Không tính BHXH' }}</small>
                 </td>
-                <td class="small">{{ item.calculationBasis }}</td>
+                <td class="small">{{ item.calculationBasis === 'THEO_KY' ? 'Theo kỳ' : item.calculationBasis === 'THEO_NGAY_CONG' ? 'Theo ngày công' : item.calculationBasis }}</td>
                 <td class="small">{{ item.effectiveFrom }} → {{ item.effectiveTo || 'Vô thời hạn' }}</td>
-                <td class="text-end fw-bold text-success">{{ item.estimatedPeriodAmount | number:'1.0-0' }} đ</td>
+                <td class="text-end fw-bold text-success">+{{ item.estimatedPeriodAmount | number:'1.0-0' }} đ</td>
+                <td class="text-end text-nowrap">
+                  <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1" (click)="jumpToEmployeeAssigned(item.employeeId, item.allowanceCode)">
+                    Hồ sơ NV
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" (click)="jumpToEmployeePreview(item.employeeId, item.allowanceCode)">
+                    Xem trước
+                  </button>
+                </td>
               </tr>
             } @empty {
               <tr>
-                <td colspan="8" class="text-center text-muted py-4">Không có khoản phụ cấp nào phù hợp bộ lọc.</td>
+                <td colspan="9" class="text-center text-muted py-4">Không có khoản phụ cấp nào phù hợp bộ lọc.</td>
               </tr>
             }
           </tbody>

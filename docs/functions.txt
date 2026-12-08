@@ -1,0 +1,1045 @@
+================================================================================
+         TỔNG HỢP TOÀN BỘ HÀM THỐNG KÊ & BÁO CÁO TRONG DỰ ÁN HRM-SYSTEM
+           (Tài liệu ôn tập vấn đáp & gõ lại code Backend cho gói điểm)
+================================================================================
+
+Mục tiêu tài liệu:
+- Liệt kê ĐẦY ĐỦ, CHÍNH XÁC mọi hàm thống kê / báo cáo / tổng hợp trong dự án.
+- Phân chia rõ ràng theo từng module; đặt 2 module của bạn (LƯƠNG & DỰ ÁN) lên
+  đầu để ưu tiên học kỹ và luyện gõ lại đoạn code <= 10 dòng.
+- Kèm sẵn Phần 9: DỰ ĐOÁN CÂU HỎI VẤN ĐÁP, ĐỀ GÕ CODE & CHALLENGE của cô.
+
+Quy ước đọc nhanh mức độ ưu tiên:
+  [★★★] BẮT BUỘC THUỘC SÂU + TẬP GÕ TAY (Phần Lương & Dự án của bạn)
+  [★★☆] CẦN HIỂU RÕ LUỒNG & SQL (Để cover nguyên đồ án ở Gói 100%)
+  [★☆☆] NẮM Ý TƯỞNG CHÍNH (Trả lời nhanh khi cô hỏi mở rộng)
+
+
+================================================================================
+                                   MỤC LỤC
+================================================================================
+
+PHẦN 1: THỐNG KÊ QUỸ LƯƠNG & CHI PHÍ LƯƠNG (TRỌNG TÂM CỦA BẠN - MODULE LƯƠNG)
+  1.1. [★★★] Tổng hợp quỹ lương theo khoảng thời gian (PayrollStatisticsService)
+  1.2. [★★★] Thống kê chi phí lương & tỷ trọng theo phòng ban (PayrollExecutionService)
+  1.3. [★★★] Tổng hợp phụ cấp theo kỳ lương & phòng ban (PayrollExecutionService)
+  1.4. [★★☆] Thống kê lịch sử lương nhân viên qua các kỳ (PayrollExecutionService)
+  1.5. [★★★] Lõi tính toán bảng lương & cộng phụ cấp dự án (PayrollCalculationEngine)
+  1.6. [★★☆] Gom nhóm Quỹ lương theo Quý & đủ 12 tháng trên Frontend (Lưu ý khi cô hỏi)
+
+PHẦN 2: THỐNG KÊ & TỔNG HỢP QUẢN LÝ DỰ ÁN (TRỌNG TÂM CỦA BẠN - MODULE DỰ ÁN)
+  2.1. [★★★] Tổng hợp chỉ số dự án hàng loạt tránh N+1 (ProjectService.aggregateProjectMetrics)
+  2.2. [★★★] Thống kê ngân sách, chi phí & cảnh báo vượt ngân sách (ProjectOperationsService.getExpenseSummary)
+  2.3. [★★★] Tự động tính % tiến độ dự án (ProjectOperationsService.recalculateProjectProgress)
+  2.4. [★★☆] Kiểm đếm điều kiện đóng dự án (ProjectService.validateReadyToClose)
+
+PHẦN 3: THỐNG KÊ NHÂN SỰ & BIẾN ĐỘNG NHÂN SỰ
+  3.1. [★★☆] Thống kê nhân sự theo 4 chiều: Phòng ban, Chức vụ, Trạng thái, Trình độ
+  3.2. [★★☆] Thống kê biến động nhân sự Tuyển mới / Nghỉ việc theo tháng (movements)
+  3.3. [★☆☆] Thống kê & drill-down danh sách nhân sự theo phòng ban (ReportDepartmentService)
+
+PHẦN 4: THỐNG KÊ HỢP ĐỒNG LAO ĐỘNG
+  4.1. [★★☆] Thống kê tổng hợp hợp đồng: Đã ký, Đang hiệu lực, Sắp hết hạn
+  4.2. [★☆☆] Thống kê danh sách chi tiết hợp đồng sắp hết hạn / đã hết hạn
+
+PHẦN 5: THỐNG KÊ CÔNG, NGHỈ PHÉP & TĂNG CA
+  5.1. [★★☆] Thống kê công xác nhận, số lượt/giờ nghỉ phép & số lượt/giờ tăng ca (WorkStatisticsService)
+  5.2. [★★☆] Tổng hợp công đã xác nhận theo khoảng ngày (ConfirmedAttendancePeriodService)
+
+PHẦN 6: THỐNG KÊ THÂM NIÊN & PHỤ CẤP THÂM NIÊN
+  6.1. [★★☆] Báo cáo thâm niên, phân nhóm <1 năm / 1-5 năm / >=5 năm & tính bậc phụ cấp
+
+PHẦN 7: THỐNG KÊ DASHBOARD TỔNG QUAN (OVERVIEW)
+  7.1. [★★☆] Trạng thái chấm công trong ngày: Đi làm / Vắng / Nghỉ phép / Thiếu công
+  7.2. [★☆☆] Đếm số hồ sơ chờ duyệt theo từng hàng đợi (OverviewPendingService)
+  7.3. [★★☆] Xu hướng 6 tháng gần nhất: Tăng ca, Đi muộn, Tuyển mới, Nghỉ việc
+  7.4. [★☆☆] Tổng quan riêng cho vai trò HR (HrOverviewService)
+
+PHẦN 8: BÁO CÁO PHÂN QUYỀN PHẠM VI HR, LỌC PHÒNG BAN & XUẤT EXCEL
+  8.1. [★★☆] Báo cáo giới hạn theo phòng ban HR phụ trách (HrScopedReportService)
+  8.2. [★★☆] Drill-down bảng lương phòng ban & dòng lương cố định theo batch (ReportDepartmentService)
+  8.3. [★☆☆] Xuất báo cáo Excel & ghi nhật ký kiểm toán AuditLog (ReportExportService)
+
+PHẦN 9: DỰ ĐOÁN CÂU HỎI VẤN ĐÁP, ĐỀ GÕ LẠI CODE & CHALLENGE CỦA CÔ
+  9.1. Nhóm A: 10 câu hỏi sâu về LƯƠNG & DỰ ÁN (Kèm đáp án ngắn gọn, trúng ý)
+  9.2. Nhóm B: 8 câu hỏi chéo module để COVER NGUYÊN ĐỒ ÁN (Gói 100%)
+  9.3. Nhóm C: TOP 6 ĐỀ GÕ LẠI CODE THỐNG KÊ (<= 10 DÒNG) xác suất ra cao nhất
+  9.4. Nhóm D: Dự đoán CHALLENGE (4 đề mẫu + cách làm nhanh + mẹo ứng xử)
+
+
+================================================================================
+PHẦN 1: THỐNG KÊ QUỸ LƯƠNG & CHI PHÍ LƯƠNG (TRỌNG TÂM CỦA BẠN - MODULE LƯƠNG)
+================================================================================
+
+--------------------------------------------------------------------------------
+1.1. [★★★] Tổng hợp quỹ lương theo khoảng thời gian
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/PayrollStatisticsService.java
+- Repository: HRM_System/src/main/java/com/hrm/repository/PayrollStatisticsRepository.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/PayrollStatisticsController.java
+- Endpoint  : GET /api/reports/payroll?fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD
+- Phân quyền: @PreAuthorize("hasRole('ADMIN') and hasAuthority('REPORT_VIEW') and hasAuthority('PAYROLL_VIEW')")
+              (Lưu ý: Nếu là HR gọi qua nhánh phạm vi HR thì ủy quyền cho HrScopedReportService.payroll)
+
+- Chữ ký hàm:
+  + Service: public PayrollStatisticsResponse summarize(LocalDate fromDate, LocalDate toDate)
+  + Repo   : List<PayrollBatchSummaryRow> summarizeFinalizedBatches(LocalDate fromDate, LocalDate toDate)
+
+- Logic nghiệp vụ cốt lõi:
+  1) Validate khoảng ngày: không null, fromDate <= toDate, năm hợp lệ.
+  2) Nếu tài khoản hiện tại có role = HR -> gọi `hrReports.payroll(fromDate, toDate)`.
+  3) Nếu là ADMIN -> gọi native SQL `summarizeFinalizedBatches(fromDate, toDate)`:
+     - Chỉ lấy các đợt lương ĐÃ CHỐT (`pb.status = 'DA_CHOT'`, `locked_by IS NOT NULL`, `locked_at IS NOT NULL`).
+     - Chống tính trùng phiên bản: dùng `NOT EXISTS` để chỉ lấy phiên bản `version_no` CAO NHẤT đã chốt trong cùng kỳ lương `period_id`.
+     - Tính 4 cột tổng bằng `SUM(CASE WHEN ...)`:
+       * `gross_payroll`: tổng các dòng có `direction_snapshot = 'ADD'`
+       * `allowances`   : tổng dòng `ADD` có `component_code_snapshot IN ('PHU_CAP', 'PHU_CAP_DU_AN')`
+       * `bonuses`      : tổng dòng `ADD` có `component_code_snapshot = 'THUONG'`
+       * `deductions`   : tổng các dòng có `direction_snapshot = 'DEDUCT'`
+     - Đếm số nhân viên trong đợt bằng `COUNT(DISTINCT pd.employee_id)`.
+  4) Ở tầng Java Service: lặp qua danh sách từng kỳ (batch) để cộng dồn:
+     `totalGross`, `totalAllowances`, `totalBonuses`, `totalDeductions`, `totalEmployees`,
+     và tính `netPayroll = grossPayroll.subtract(deductions)`.
+
+- Đoạn code SQL trọng tâm (dễ bị hỏi nhất):
+  SELECT pp.period_id, pp.period_code, pp.period_start, pp.period_end,
+         pb.batch_id, pb.version_no, COUNT(DISTINCT pd.employee_id) AS employee_count,
+         SUM(CASE WHEN pl.direction_snapshot = 'ADD' THEN pl.amount ELSE 0 END) AS gross_payroll,
+         SUM(CASE WHEN pl.direction_snapshot = 'ADD' AND pl.component_code_snapshot IN ('PHU_CAP','PHU_CAP_DU_AN') THEN pl.amount ELSE 0 END) AS allowances,
+         SUM(CASE WHEN pl.direction_snapshot = 'ADD' AND pl.component_code_snapshot = 'THUONG' THEN pl.amount ELSE 0 END) AS bonuses,
+         SUM(CASE WHEN pl.direction_snapshot = 'DEDUCT' THEN pl.amount ELSE 0 END) AS deductions
+  FROM dbo.payroll_periods pp
+  JOIN dbo.payroll_batches pb ON pb.period_id = pp.period_id
+  JOIN dbo.payroll_details pd ON pd.batch_id = pb.batch_id
+  JOIN dbo.payroll_lines pl ON pl.payroll_detail_id = pd.payroll_detail_id
+  WHERE pp.period_start >= :fromDate AND pp.period_end <= :toDate
+    AND pb.status = 'DA_CHOT' AND pb.locked_by IS NOT NULL AND pb.locked_at IS NOT NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM dbo.payroll_batches newer
+        WHERE newer.period_id = pb.period_id AND newer.status = 'DA_CHOT'
+          AND newer.locked_by IS NOT NULL AND newer.locked_at IS NOT NULL
+          AND newer.version_no > pb.version_no
+    )
+  GROUP BY pp.period_id, pp.period_code, pp.period_start, pp.period_end, pb.batch_id, pb.version_no
+  ORDER BY pp.period_start ASC, pp.period_id ASC
+
+- Đoạn Java cộng dồn (<= 10 dòng, RẤT DỄ ĐƯỢC YÊU CẦU GÕ LẠI):
+  BigDecimal gross = BigDecimal.ZERO, allowances = BigDecimal.ZERO;
+  BigDecimal bonuses = BigDecimal.ZERO, deductions = BigDecimal.ZERO;
+  long totalEmployees = 0;
+  for (BatchSummary b : batches) {
+      gross = gross.add(b.totals().grossPayroll());
+      allowances = allowances.add(b.totals().allowances());
+      bonuses = bonuses.add(b.totals().bonuses());
+      deductions = deductions.add(b.totals().deductions());
+      totalEmployees += b.employeeCount();
+  }
+  BigDecimal net = gross.subtract(deductions);
+
+
+--------------------------------------------------------------------------------
+1.2. [★★★] Thống kê chi phí lương & tỷ trọng theo phòng ban trong 1 kỳ
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/PayrollExecutionService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/PayrollBatchController.java
+- Endpoint  : GET /api/payroll-batches/periods/{periodId}/department-costs
+- Phân quyền: @PreAuthorize("hasAnyRole('ADMIN', 'HR') and hasAnyAuthority('PAYROLL_VIEW', 'PAYROLL_MANAGE')")
+
+- Chữ ký hàm:
+  public List<DepartmentPayrollCostDTO> getDepartmentCostSummary(Long periodId)
+
+- Logic nghiệp vụ cốt lõi:
+  1) Tìm `batch_id` mới nhất của `periodId` có tồn tại `payroll_lines` (ưu tiên `DA_CHOT`, nếu chưa chốt thì lấy bản tính mới nhất).
+  2) Dùng `OUTER APPLY (SELECT TOP 1 ...)` trên `dbo.employee_assignments` JOIN `dbo.departments` để xác định đúng phòng ban hiệu lực của từng nhân viên tại kỳ đó.
+  3) `GROUP BY` theo `department_id`, `department_name`, tính:
+     - `employee_count` = `COUNT(DISTINCT pd.employee_id)`
+     - `total_work_salary` (`component_code_snapshot = 'LUONG_CONG'`)
+     - `total_overtime_salary` (`component_code_snapshot = 'TANG_CA'`)
+     - `total_allowance` (`component_code_snapshot IN ('PHU_CAP', 'PHU_CAP_DU_AN')`)
+     - `total_bonus` (`component_code_snapshot = 'THUONG'`)
+     - `total_gross` (`direction_snapshot = 'ADD'`)
+     - `total_deduct` (`direction_snapshot = 'DEDUCT'`)
+     - `total_net = total_gross - total_deduct`
+  4) Ở Java: tính tổng quỹ lương toàn công ty `totalAllGross`, sau đó tính phần trăm tỷ trọng từng phòng ban:
+     `pct = deptGross * 100 / totalAllGross` (làm tròn 2 chữ số thập phân `RoundingMode.HALF_UP`).
+  5) Sắp xếp giảm dần theo `totalGross`.
+
+- Đoạn Java tính tỷ trọng % (<= 10 dòng, RẤT DỄ GÕ LẠI):
+  BigDecimal totalAllGross = result.stream()
+          .map(DepartmentPayrollCostDTO::getTotalGross)
+          .reduce(BigDecimal.ZERO, BigDecimal::add);
+  for (DepartmentPayrollCostDTO dto : result) {
+      double pct = totalAllGross.compareTo(BigDecimal.ZERO) > 0
+              ? dto.getTotalGross().multiply(BigDecimal.valueOf(100))
+                   .divide(totalAllGross, 2, RoundingMode.HALF_UP).doubleValue()
+              : 0.0;
+      dto.setPercentageOfTotal(pct);
+  }
+
+
+--------------------------------------------------------------------------------
+1.3. [★★★] Tổng hợp phụ cấp theo kỳ lương & phòng ban
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/PayrollExecutionService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/PayrollBatchController.java
+- Endpoint  : GET /api/payroll-batches/periods/{periodId}/allowances?departmentId=...
+- Phân quyền: @PreAuthorize("hasAnyRole('ADMIN', 'HR') and hasAnyAuthority('PAYROLL_VIEW', 'PAYROLL_MANAGE')")
+
+- Chữ ký hàm:
+  public PeriodAllowanceOverviewDTO getPeriodAllowances(Long periodId, Long departmentId)
+
+- Logic nghiệp vụ cốt lõi:
+  1) Xác định khoảng ngày của `periodId` từ `dbo.payroll_periods`.
+  2) Truy vấn các nhân viên đang làm việc cùng hợp đồng `DA_KY` hiệu lực trong kỳ để lấy `base_salary`.
+  3) Lấy danh sách phụ cấp nhân viên (`dbo.employee_allowances` + `dbo.allowance_types`), tính số tiền:
+     - Nếu `calc_mode = 'PERCENT_BASE_SALARY'` -> `amount = baseSalary * value / 100`.
+     - Nếu `calc_mode = 'FIXED'` -> `amount = value`.
+  4) Gom nhóm thống kê theo 2 chiều:
+     - Theo từng Phòng ban (`Map<Long, DepartmentAllowanceSummary>`)
+     - Theo từng Loại phụ cấp (`Map<String, AllowanceTypeSummary>`)
+  5) Trả về `PeriodAllowanceOverviewDTO` gồm tổng số nhân viên được hưởng, tổng tiền phụ cấp kỳ, bảng breakdown theo phòng ban và theo loại phụ cấp.
+
+
+--------------------------------------------------------------------------------
+1.4. [★★☆] Thống kê lịch sử lương nhân viên qua các kỳ
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/PayrollExecutionService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/PayrollBatchController.java
+- Endpoint  : GET /api/payroll-batches/history/employees?employeeId=&departmentId=&keyword=&status=
+- Phân quyền: @PreAuthorize("hasAnyRole('ADMIN', 'HR') and hasAnyAuthority('PAYROLL_VIEW', 'PAYROLL_MANAGE')")
+
+- Chữ ký hàm:
+  public List<EmployeePayrollHistoryItemDTO> getEmployeePayrollHistory(
+          Long employeeId, Long departmentId, String keyword, String status)
+
+- Logic nghiệp vụ cốt lõi:
+  - Truy vấn bảng `payroll_details` JOIN `payroll_batches`, `payroll_periods`, `employees`, `payroll_lines`.
+  - Dùng `SUM(CASE WHEN ...)` trên `payroll_lines` để tổng hợp từng kỳ lương của nhân viên:
+    `total_allowance`, `seniority_allowance`, `total_gross` (ADD), `total_deduct` (DEDUCT), `total_net = gross - deduct`.
+  - Hỗ trợ lọc động theo nhân viên, phòng ban, từ khóa (mã/tên NV) và trạng thái chốt (`DA_CHOT` / `NHAP`).
+
+
+--------------------------------------------------------------------------------
+1.5. [★★★] Lõi tính toán bảng lương & cộng phụ cấp dự án
+--------------------------------------------------------------------------------
+- Engine : HRM_System/src/main/java/com/hrm/payroll/PayrollCalculationEngine.java
+- Service: HRM_System/src/main/java/com/hrm/service/PayrollExecutionService.java
+
+- Chữ ký hàm:
+  + Engine : public List<CalculatedLine> calculatePayrollLines(EmployeePayrollProfile profile, LocalDate periodStart, LocalDate periodEnd)
+  + Service: private void loadProjectAllowancesIntoProfiles(Map<Long, EmployeePayrollProfile> profiles, LocalDate periodStart, LocalDate periodEnd)
+
+- Các công thức thống kê / tính toán quan trọng trong Engine:
+  1) Lương ngày công (`LUONG_CONG`):
+     `dailyRate = baseSalary / standardWorkingDays` (mặc định 26 công/tháng)
+     `workSalary = dailyRate * paidDays` (công thực tế xác nhận + nghỉ phép hưởng lương).
+  2) Tiền tăng ca (`TANG_CA`):
+     `hourlyRate = dailyRate / 8` -> `otPay = hourlyRate * otHours * 1.5`.
+  3) Phụ cấp (`PHU_CAP`) & Phụ cấp dự án (`PHU_CAP_DU_AN`):
+     - Phụ cấp hợp đồng + phụ cấp thâm niên (theo `SeniorityReportService.allowanceForYears`).
+     - Phụ cấp dự án: đọc từ `dbo.project_members` JOIN `dbo.projects` với điều kiện:
+       * `p.status IN ('DANG_THUC_HIEN', 'HOAN_THANH')`
+       * `pm.project_allowance > 0`
+       * Thời gian tham gia giao với kỳ lương: `pm.joined_date <= periodEnd AND (pm.left_date IS NULL OR pm.left_date >= periodStart)`.
+     - Cộng thành dòng riêng mã `PHU_CAP_DU_AN` (direction = `ADD`).
+  4) Khen thưởng (`THUONG`) & Kỷ luật (`KHAU_TRU`):
+     - Lấy từ `dbo.employee_decisions` có `approval_status = 'DA_DUYET'` và `apply_date BETWEEN periodStart AND periodEnd`:
+       * `payroll_effect = 'ADD'` -> cộng `THUONG`.
+       * `payroll_effect = 'DEDUCT'` -> trừ `KHAU_TRU`.
+  5) Phạt đi muộn / về sớm / nghỉ không phép (`KHAU_TRU`):
+     - Phạt theo phút đi muộn/về sớm; cắt phụ cấp ăn trưa nếu vắng > 1/2 ca.
+  6) Bảo hiểm bắt buộc 10.5% (`BHXH 8% + BHYT 1.5% + BHTN 1%`) trên mức lương đóng BH.
+  7) Thuế TNCN lũy tiến 7 bậc (`THUE_TNCN`):
+     - Thu nhập chịu thuế = Tổng thu nhập chịu thuế - phụ cấp ăn trưa miễn thuế (tối đa 730.000đ).
+     - Thu nhập tính thuế = Thu nhập chịu thuế - BH 10.5% - Giảm trừ bản thân (11.000.000đ) - Người phụ thuộc (4.400.000đ/người).
+     - Áp biểu thuế 7 bậc: 5%, 10%, 15%, 20%, 25%, 30%, 35%.
+
+
+--------------------------------------------------------------------------------
+1.6. [★★☆] Gom nhóm Quỹ lương theo Quý & đủ 12 tháng trên Frontend (Lưu ý khi cô hỏi)
+--------------------------------------------------------------------------------
+- File Angular:
+  + frontend/src/app/features/reports/reports.component.ts (hàm `buildMonthlyChart()`, `buildQuarterlyChart()`)
+  + frontend/src/app/features/overview/overview.component.ts (hàm `buildPayrollMonths()`, `buildPayrollQuarters()`)
+- Ý tưởng:
+  - Backend `/api/reports/payroll` trả về danh sách `batches` theo từng kỳ lương (tháng) trong khoảng `fromDate..toDate`.
+  - Frontend gom nhóm thêm 2 góc nhìn trực quan:
+    * Theo tháng: dựng đủ 12 tháng của năm (từ tháng 1 -> 12, chia lưới 2 hàng x 6 tháng; tháng chưa có dữ liệu vẫn hiện trục với cột 0đ).
+    * Theo quý: `quarter = Math.floor((month - 1) / 3) + 1`, dựng đủ Quý 1 -> Quý 4, cộng dồn `gross`, `net`, `allowances`, `deductions` của 3 tháng trong quý.
+  - Nếu cô hỏi: "Tại sao lại gom Quý ở Frontend mà không phải Backend?"
+    -> Trả lời: Vì API `/api/reports/payroll` đã trả đầy đủ mảng `batches` (tối đa 12 bản ghi/năm), việc tổng hợp quý ở Frontend giúp chuyển đổi tức thì giữa chế độ Tháng / Quý không cần gọi lại API; còn nếu cần làm ở Backend thì chỉ cần `GROUP BY YEAR(pp.period_start), DATEPART(QUARTER, pp.period_start)` trong SQL.
+
+
+================================================================================
+PHẦN 2: THỐNG KÊ & TỔNG HỢP QUẢN LÝ DỰ ÁN (TRỌNG TÂM CỦA BẠN - MODULE DỰ ÁN)
+================================================================================
+
+--------------------------------------------------------------------------------
+2.1. [★★★] Tổng hợp chỉ số dự án hàng loạt (tránh lỗi N+1 Query)
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ProjectService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/ProjectController.java
+- Endpoint  : GET /api/projects (danh sách dự án kèm thống kê từng dự án)
+              GET /api/projects/{projectId} (chi tiết 1 dự án)
+- Phân quyền: @PreAuthorize("hasAnyRole('ADMIN', 'HR')")
+
+- Chữ ký hàm:
+  private Map<Long, ProjectMetrics> aggregateProjectMetrics(Collection<Long> projectIds)
+
+- Logic nghiệp vụ cốt lõi:
+  - Thay vì lặp từng dự án rồi chạy 4 câu SQL riêng (gây N+1 query với N dự án),
+    hàm chạy đúng 4 truy vấn GROUP BY với `WHERE project_id IN (:projectIds)`:
+    1) Từ `project_members` (`left_date IS NULL`):
+       -> Đếm `activeMemberCount = COUNT(*)` và `totalMonthlyAllowance = SUM(project_allowance)`.
+    2) Từ `project_tasks`:
+       -> Đếm `totalTaskCount = COUNT(*)` và `completedTaskCount = SUM(CASE WHEN status = 'HOAN_THANH' THEN 1 ELSE 0 END)`.
+    3) Từ `project_issues` (`status IN ('MO', 'DANG_XU_LY')`):
+       -> Đếm `openIssueCount = COUNT(*)`.
+    4) Từ `project_expenses` (`status = 'DA_DUYET'`):
+       -> Tính `approvedExpenseTotal = SUM(amount)`.
+  - Ghép toàn bộ vào `Map<Long, ProjectMetrics>` theo `projectId` để gắn vào `ProjectResponse`.
+
+- Đoạn code Java/JPQL gom nhóm (<= 10 dòng, RẤT DỄ GÕ LẠI):
+  Map<Long, ProjectMetrics> map = new HashMap<>();
+  for (Long id : projectIds) map.put(id, new ProjectMetrics());
+  for (Object[] row : memberRepository.summarizeActiveByProjectIds(projectIds)) {
+      ProjectMetrics m = map.get(((Number) row[0]).longValue());
+      m.activeMemberCount = ((Number) row[1]).intValue();
+      m.totalMonthlyAllowance = (BigDecimal) row[2];
+  }
+  for (Object[] row : taskRepository.summarizeByProjectIds(projectIds)) {
+      ProjectMetrics m = map.get(((Number) row[0]).longValue());
+      m.totalTaskCount = ((Number) row[1]).intValue();
+      m.completedTaskCount = ((Number) row[2]).intValue();
+  }
+
+
+--------------------------------------------------------------------------------
+2.2. [★★★] Thống kê ngân sách, chi phí & cảnh báo vượt ngân sách dự án
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ProjectOperationsService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/ProjectController.java
+- Endpoint  : GET /api/projects/{projectId}/expenses?status=...
+- Phân quyền: @PreAuthorize("hasAnyRole('ADMIN', 'HR')")
+
+- Chữ ký hàm:
+  public ProjectExpenseSummaryResponse getExpenseSummary(Long projectId, ProjectExpenseStatus statusFilter)
+
+- Logic nghiệp vụ cốt lõi:
+  1) Lấy ngân sách dự kiến `budgetAmount` của dự án (nếu null -> 0).
+  2) Tính tổng phụ cấp hàng tháng của thành viên đang tham gia (`left_date IS NULL`):
+     `totalMonthlyAllowance = memberRepository.sumActiveAllowanceByProjectId(projectId)`.
+  3) Duyệt danh sách chi phí của dự án (`project_expenses`), phân tách 2 tổng:
+     - `approvedExpenseTotal`: tổng `amount` của các khoản `status == DA_DUYET`.
+     - `pendingExpenseTotal` : tổng `amount` của các khoản `status == CHO_DUYET`.
+     (Lưu ý: Khoản `TU_CHOI` không tính vào tổng chi.)
+  4) Tính các chỉ tiêu tài chính tổng hợp:
+     - `totalCommittedCost = totalMonthlyAllowance + approvedExpenseTotal`
+     - `remainingBudget = budgetAmount - totalCommittedCost`
+     - `overBudget = (budgetAmount > 0) && (remainingBudget < 0)`
+
+- Đoạn Java tính tổng chi phí & vượt ngân sách (<= 10 dòng, RẤT DỄ GÕ LẠI):
+  BigDecimal approved = BigDecimal.ZERO, pending = BigDecimal.ZERO;
+  for (ProjectExpense e : allExpenses) {
+      if (e.getStatus() == ProjectExpenseStatus.DA_DUYET) approved = approved.add(e.getAmount());
+      else if (e.getStatus() == ProjectExpenseStatus.CHO_DUYET) pending = pending.add(e.getAmount());
+  }
+  BigDecimal committed = totalMonthlyAllowance.add(approved);
+  BigDecimal remaining = budgetAmount.subtract(committed);
+  boolean overBudget = budgetAmount.compareTo(BigDecimal.ZERO) > 0
+          && remaining.compareTo(BigDecimal.ZERO) < 0;
+
+
+--------------------------------------------------------------------------------
+2.3. [★★★] Tự động tính % tiến độ dự án theo công việc hoàn thành
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ProjectOperationsService.java
+- Gọi khi   : Tạo task mới, cập nhật trạng thái task, xóa task (`createTask`, `updateTask`, `deleteTask`).
+
+- Chữ ký hàm:
+  private void recalculateProjectProgress(Project project)
+
+- Logic nghiệp vụ cốt lõi:
+  1) Đếm tổng số công việc của dự án: `total = taskRepository.countByProjectId(projectId)`.
+  2) Đếm số công việc đã xong: `completed = taskRepository.countByProjectIdAndStatus(projectId, HOAN_THANH)`.
+  3) Nếu `total == 0` -> `progress = 0`; ngược lại `progress = (int) Math.round((completed * 100.0) / total)`.
+  4) Cập nhật `project.setProgressPercent(progress)` và lưu lại vào bảng `dbo.projects`.
+
+- Đoạn code gọn (6 dòng - cực dễ gõ tay):
+  long total = taskRepository.countByProjectId(project.getId());
+  long completed = taskRepository.countByProjectIdAndStatus(
+          project.getId(), ProjectTaskStatus.HOAN_THANH);
+  int progress = total == 0 ? 0 : (int) Math.round((completed * 100.0) / total);
+  project.setProgressPercent(progress);
+  projectRepository.save(project);
+
+
+--------------------------------------------------------------------------------
+2.4. [★★☆] Kiểm đếm điều kiện trước khi chuyển dự án sang HOAN_THANH
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ProjectService.java
+- Gọi khi   : `updateProject(...)` khi người dùng đổi trạng thái sang `HOAN_THANH`.
+
+- Chữ ký hàm:
+  private void validateReadyToClose(Long projectId)
+
+- Logic nghiệp vụ cốt lõi:
+  1) Đếm số công việc chưa hoàn thành (`status != 'HOAN_THANH'`).
+  2) Đếm số sự cố mức `NGHIEM_TRONG` vẫn đang mở (`status IN ('MO', 'DANG_XU_LY')`).
+  3) Nếu bất kỳ bộ đếm nào > 0 -> ném `IllegalArgumentException` chặn đóng dự án và báo rõ còn bao nhiêu việc / sự cố nghiêm trọng chưa xử lý.
+
+
+================================================================================
+PHẦN 3: THỐNG KÊ NHÂN SỰ & BIẾN ĐỘNG NHÂN SỰ
+================================================================================
+
+--------------------------------------------------------------------------------
+3.1. [★★☆] Thống kê nhân sự theo 4 chiều (Phòng ban, Chức vụ, Trạng thái, Trình độ)
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/EmployeeStatisticsService.java
+- Repository: HRM_System/src/main/java/com/hrm/repository/EmployeeStatisticsRepository.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/EmployeeStatisticsController.java
+- Endpoint  : GET /api/reports/employees
+- Phân quyền: @PreAuthorize("hasRole('ADMIN') and hasAuthority('REPORT_VIEW')") (HR ủy quyền qua HrScopedReportService)
+
+- Chữ ký hàm:
+  + Service: public EmployeeStatisticsResponse getEmployeeStatistics()
+  + Repo   : countByDepartment(LocalDate asOfDate)
+             countByPosition(LocalDate asOfDate)
+             countByEmploymentStatus()
+             countByQualification()
+
+- Logic nghiệp vụ cốt lõi:
+  - Lấy ngày hiện tại theo múi giờ Việt Nam `LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))`.
+  - Chạy 4 câu SQL native:
+    1) `countByDepartment(asOfDate)` & 2) `countByPosition(asOfDate)`:
+       Dùng CTE `effective_assignments` kết hợp Window Function:
+       `ROW_NUMBER() OVER (PARTITION BY ea.employee_id ORDER BY ea.effective_from DESC, ea.assignment_id DESC) AS rn`
+       lọc `ea.effective_from <= :asOfDate AND (ea.effective_to IS NULL OR ea.effective_to > :asOfDate)`.
+       Sau đó `LEFT JOIN effective_assignments ea ON ... AND ea.rn = 1` để lấy ĐÚNG 1 phân công hiệu lực mới nhất cho mỗi nhân viên (tránh đếm đúp nhân viên nếu có lịch sử điều chuyển!). Nhân viên chưa phân công được gom vào nhóm `CHUA_PHAN_CONG`.
+    3) `countByEmploymentStatus()`: `GROUP BY e.employment_status` (`DANG_LAM`, `DA_NGHI`).
+    4) `countByQualification()`: `JOIN employee_qualifications WHERE is_primary = 1` JOIN `qualification_levels` -> `GROUP BY level_id, level_code, level_name`.
+
+
+--------------------------------------------------------------------------------
+3.2. [★★☆] Thống kê biến động nhân sự Tuyển mới / Nghỉ việc theo tháng
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ReportDepartmentService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/ReportMonitoringController.java
+- Endpoint  : GET /api/reports/monitor/movements?fromDate=...&toDate=...&departmentId=...
+
+- Chữ ký hàm:
+  public List<Movement> movements(LocalDate from, LocalDate to, Long department)
+
+- Logic nghiệp vụ cốt lõi:
+  - Dùng kỹ thuật `CROSS APPLY (VALUES (e.hire_date, 'H'), (e.termination_date, 'T')) events(event_date, kind)` để biến 1 dòng nhân viên thành 2 sự kiện (Tuyển mới `'H'` và Nghỉ việc `'T'`).
+  - Lọc `events.event_date BETWEEN :fromDate AND :toDate` (và nếu có `departmentId` thì kiểm tra `EXISTS` trên `employee_assignments` tại đúng `events.event_date`).
+  - Gom nhóm theo tháng `CONVERT(char(7), events.event_date, 126)` (dạng `YYYY-MM`) và đếm:
+    `SUM(CASE WHEN events.kind = 'H' THEN 1 ELSE 0 END)` (hired),
+    `SUM(CASE WHEN events.kind = 'T' THEN 1 ELSE 0 END)` (terminated).
+
+
+--------------------------------------------------------------------------------
+3.3. [★☆☆] Thống kê & drill-down danh sách nhân sự theo phòng ban
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ReportDepartmentService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/ReportMonitoringController.java
+- Endpoints :
+  + GET /api/reports/monitor/employees?departmentId=...
+  + GET /api/reports/monitor/employees/details?groupBy=...&groupId=...&groupCode=...&departmentId=&page=&size=
+
+- Logic nghiệp vụ cốt lõi:
+  - `employees(departmentId)`: giống 4 chiều ở mục 3.1 nhưng `INNER JOIN effective a ON a.rn = 1 AND a.department_id = :department`.
+  - `employeeDetails(...)`: cho phép bấm vào từng nhóm thống kê (`department`, `position`, `status`, `qualification`) để xem danh sách nhân viên chi tiết có phân trang `OFFSET ... ROWS FETCH NEXT ... ROWS ONLY`.
+
+
+================================================================================
+PHẦN 4: THỐNG KÊ HỢP ĐỒNG LAO ĐỘNG
+================================================================================
+
+--------------------------------------------------------------------------------
+4.1. [★★☆] Thống kê tổng hợp hợp đồng: Đã ký, Đang hiệu lực, Sắp hết hạn
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ContractStatisticsService.java
+- Repository: HRM_System/src/main/java/com/hrm/repository/ContractStatisticsRepository.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/ContractStatisticsController.java
+- Endpoint  : GET /api/reports/contracts?fromDate=&toDate=&reportDate=&expiringWithinDays=30&departmentId=
+- Phân quyền: @PreAuthorize("hasRole('ADMIN') and hasAuthority('REPORT_VIEW')") (HR ủy quyền qua HrScopedReportService)
+
+- Chữ ký hàm:
+  public ContractStatisticsResponse summarize(
+          LocalDate fromDate, LocalDate toDate, LocalDate reportDate,
+          int expiringWithinDays, Long departmentId)
+
+- Logic nghiệp vụ cốt lõi (SQL 1 lượt quét tính 3 chỉ tiêu):
+  - Lọc các hợp đồng `c.status = 'DA_KY'` có khoảng hiệu lực giao với `[fromDate, toDate]`:
+    `c.start_date <= :toDate AND (c.end_date IS NULL OR c.end_date >= :fromDate)`.
+  - Nếu có `departmentId` -> thêm `EXISTS` trên `employee_assignments` giao với cả kỳ báo cáo và khoảng hợp đồng.
+  - Tính 3 chỉ số:
+    1) `contract_count`  = `COUNT(c.contract_id)` (tổng hợp đồng đã ký trong kỳ)
+    2) `effective_count` = `SUM(CASE WHEN c.start_date <= :reportDate AND (c.end_date IS NULL OR c.end_date >= :reportDate) THEN 1 ELSE 0 END)`
+    3) `expiring_count`  = `SUM(CASE WHEN c.end_date >= :reportDate AND c.end_date <= DATEADD(day, :expiringWithinDays, :reportDate) THEN 1 ELSE 0 END)`
+
+
+--------------------------------------------------------------------------------
+4.2. [★☆☆] Danh sách chi tiết hợp đồng sắp hết hạn / đã hết hạn (Phân trang)
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ReportDepartmentService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/ReportMonitoringController.java
+- Endpoint  : GET /api/reports/monitor/contracts?fromDate=&toDate=&reportDate=&expiringWithinDays=&departmentId=&kind=expiring|expired&page=&size=
+
+- Logic:
+  - `kind = "expiring"`: `c.status = 'DA_KY' AND c.end_date BETWEEN :reportDate AND :until`.
+  - `kind = "expired"` : `c.status IN ('DA_KY', 'DA_KET_THUC') AND c.end_date < :reportDate`.
+  - Đếm `total` bằng `SELECT COUNT(*)` và phân trang theo `ORDER BY c.end_date, c.contract_id`.
+
+
+================================================================================
+PHẦN 5: THỐNG KÊ CÔNG, NGHỈ PHÉP & TĂNG CA
+================================================================================
+
+--------------------------------------------------------------------------------
+5.1. [★★☆] Thống kê công xác nhận, số lượt/giờ nghỉ phép & số lượt/giờ tăng ca
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/WorkStatisticsService.java
+- Repository: HRM_System/src/main/java/com/hrm/repository/WorkStatisticsRepository.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/WorkStatisticsController.java
+- Endpoint  : GET /api/reports/work?fromDate=&toDate=
+- Phân quyền: @PreAuthorize("hasRole('ADMIN') and hasAuthority('REPORT_VIEW')") (HR ủy quyền qua HrScopedReportService)
+
+- Chữ ký hàm:
+  public WorkStatisticsResponse summarize(LocalDate fromDate, LocalDate toDate)
+
+- Logic nghiệp vụ cốt lõi (RẤT HAY BỊ HỎI VỀ CÁCH CẮT KHOẢNG THỜI GIAN):
+  - Quy đổi khoảng báo cáo thành nửa khoảng `[startInclusive, endExclusive)`:
+    `startInclusive = fromDate.atStartOfDay()`, `endExclusive = toDate.plusDays(1).atStartOfDay()`.
+  1) Thống kê chấm công (`attendance_records`):
+     - Chỉ tính bản ghi `verification_status = 'DA_XAC_NHAN'`, `confirmed_by/at IS NOT NULL`, `invalidated_at IS NULL`.
+     - Đếm `DI_LAM` (`confirmedPresentCount`) và `VANG` (`confirmedAbsentCount`).
+  2) Thống kê nghỉ phép (`employee_requests` + `leave_request_details`):
+     - Lọc `request_type = 'NGHI_PHEP'`, `status = 'DA_DUYET'`, chưa rút đơn (`NOT EXISTS employee_request_withdrawals`), có giao với `[startInclusive, endExclusive)`.
+     - Cắt phần giao thực tế (overlap):
+       `a = max(leaveStart, startInclusive)`, `b = min(leaveEnd, endExclusive)`
+       `overlapMillis = Duration.between(a, b).toMillis()`.
+     - Quy đổi ra giờ: `totalMillis / 3_600_000` (4 chữ số thập phân, `HALF_UP`).
+  3) Thống kê tăng ca (`overtime_requests`):
+     - Lọc `status = 'DA_DUYET'`, đã xác nhận thực tế (`confirmed_by/at IS NOT NULL`), giao với kỳ báo cáo.
+     - Nếu ca OT vắt qua biên kỳ báo cáo, chia tỷ lệ (pro-rate) cả thời gian nghỉ giữa ca `actual_break_minutes`:
+       `netFullMillis = max(0, fullMillis - breakMinutes * 60_000)`
+       `allocatedMillis = netFullMillis * overlapMillis / fullMillis` (dùng `MathContext.DECIMAL128`).
+     - Trả về `approvedOvertimeCount` và `approvedOvertimeHours`.
+
+
+--------------------------------------------------------------------------------
+5.2. [★★☆] Tổng hợp công đã xác nhận theo từng nhân viên & từng ngày
+--------------------------------------------------------------------------------
+- Service    : HRM_System/src/main/java/com/hrm/service/ConfirmedAttendancePeriodService.java
+- Controllers:
+  + GET /api/management/attendance/confirmed-summary?from=&to=&employeeId=  (Admin/HR - `summarize`)
+  + GET /api/me/attendance-summary?from=&to=                                (Nhân viên xem của mình - `summarizeMine`)
+  + (Trưởng phòng xem phòng ban mình - `summarizeDepartment`)
+
+- Chữ ký hàm:
+  + public PeriodSummary summarize(AuthenticatedAccount principal, LocalDate from, LocalDate to, Long employeeFilter)
+  + public PeriodSummary summarizeMine(AuthenticatedAccount principal, LocalDate from, LocalDate to)
+  + public PeriodSummary summarizeDepartment(AuthenticatedAccount p, LocalDate from, LocalDate to, Long employee)
+
+- Logic nghiệp vụ cốt lõi:
+  - Chỉ cho phép khoảng ngày tối đa 366 ngày (`ChronoUnit.DAYS.between(from, to) <= 366`).
+  - Lọc các bản ghi chấm công `verification_status = 'DA_XAC_NHAN'` và `invalidated_at IS NULL`.
+  - Xử lý ca làm việc vắt qua nửa đêm (cross-midnight) bằng `AttendanceDayAllocation.allocate(...)`:
+    phân bổ đúng số phút làm việc ròng (`netMinutes`, đã trừ giờ nghỉ thực tế) vào từng ngày lịch.
+  - Nếu ca vắt qua nửa đêm nhưng thiếu chi tiết giờ nghỉ tách ngày -> đánh dấu `unresolvedRecords++` thay vì đoán bừa số giờ.
+
+
+================================================================================
+PHẦN 6: THỐNG KÊ THÂM NIÊN & PHỤ CẤP THÂM NIÊN
+================================================================================
+
+--------------------------------------------------------------------------------
+6.1. [★★☆] Báo cáo thâm niên, phân nhóm thời gian công tác & tính bậc phụ cấp
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/SeniorityReportService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/SeniorityReportController.java
+- Endpoint  : GET /api/reports/seniority?date=YYYY-MM-DD&keyword=&page=0&size=20
+
+- Chữ ký hàm:
+  + public Report report(LocalDate date, String keyword, int page, int size, Principal principal)
+  + static Tenure calculate(LocalDate hire, LocalDate termination, LocalDate asOf)
+  + public static long allowanceForYears(int years)
+
+- Logic nghiệp vụ cốt lõi:
+  1) Không cho phép chọn `asOf` ở tương lai (`asOf.isAfter(today)` -> lỗi 400).
+  2) Nếu actor là HR -> lọc `e.employee_id` theo phạm vi phòng ban HR phụ trách (`scope.sqlEmployees`).
+  3) Cách tính thâm niên chính xác theo lịch (KHÔNG chia 365 ngày):
+     - Ngày kết thúc `end = (termination != null && termination.isBefore(asOf)) ? termination : asOf`.
+     - Dùng `Period.between(hire, end)` -> lấy chính xác `years`, `months`, `days`, `totalMonths = years * 12 + months`.
+  4) Bậc phụ cấp thâm niên (`allowanceForYears` - cũng được dùng chung trong Module Lương!):
+     - < 1 năm : 0 đ
+     - 1 năm   : 500.000 đ
+     - 2 năm   : 800.000 đ
+     - 3-4 năm : 1.200.000 đ
+     - >= 5 năm: 1.500.000 + (years - 5) * 300.000 đ
+  5) Lọc tìm kiếm tiếng Việt không dấu (`Normalizer.Form.NFD` bỏ dấu + đổi `đ -> d`).
+  6) Đếm thống kê 3 nhóm:
+     - `underOneYear`   : `totalMonths < 12`
+     - `fiveYearsOrMore`: `totalMonths >= 60`
+     - `oneToFiveYears` : `totalEmployees - underOneYear - fiveYearsOrMore`
+
+
+================================================================================
+PHẦN 7: THỐNG KÊ DASHBOARD TỔNG QUAN (OVERVIEW)
+================================================================================
+
+--------------------------------------------------------------------------------
+7.1. [★★☆] Trạng thái chấm công trong ngày (Đi làm / Vắng / Nghỉ phép / Thiếu công)
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/OverviewAttendanceService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/OverviewAttendanceController.java
+- Endpoint  : GET /api/overview/attendance-status?date=YYYY-MM-DD
+
+- Chữ ký hàm:
+  public Status get(AuthenticatedAccount principal, LocalDate date)
+
+- Logic nghiệp vụ cốt lõi:
+  - Dùng CTE `daily_status` với `CASE WHEN` theo thứ tự ưu tiên chặt chẽ cho từng nhân viên `DANG_LAM` (mỗi nhân viên chỉ rơi vào ĐÚNG 1 trạng thái):
+    1) `LEAVE`  : Có đơn `NGHI_PHEP` đã duyệt (`DA_DUYET`), chưa rút đơn, giao với ngày báo cáo.
+    2) `MISSING`: Có lịch làm việc (`work_schedules`) chưa hủy nhưng quá giờ kết thúc ca mà chưa check-in, hoặc đã check-in nhưng quá giờ kết thúc ca + 2 tiếng mà chưa check-out.
+    3) `PRESENT`: Có bản ghi chấm công hợp lệ `DI_LAM` và `actual_start IS NOT NULL`.
+    4) `ABSENT` : Có bản ghi chấm công `VANG` đã xác nhận (`DA_XAC_NHAN`).
+  - Cuối cùng đếm bằng 4 cột `COUNT_BIG(CASE WHEN status = '...' THEN 1 END)`.
+  - Nếu là HR -> lọc theo `hr_department_scopes` và loại trừ chính bản thân HR (`e.employee_id <> :employeeId`).
+
+
+--------------------------------------------------------------------------------
+7.2. [★☆☆] Đếm số lượng hồ sơ đang chờ duyệt (Pending Queue)
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/OverviewPendingService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/OverviewPendingController.java
+- Endpoint  : GET /api/overview/pending
+
+- Chữ ký hàm:
+  public Pending get(AuthenticatedAccount principal)
+
+- Logic nghiệp vụ cốt lõi:
+  - Gom 4 bộ đếm hàng đợi chờ xử lý vào 1 response duy nhất:
+    1) `attendance`      : `attendance.pendingCount(principal)` (chấm công chờ xác nhận)
+    2) `leave`           : `requests.pendingLeaveCount(principal)` (đơn nghỉ phép chờ duyệt)
+    3) `overtimeApproval`: `overtime.pendingCount(principal, "approval")` (đơn OT chờ duyệt)
+    4) `overtimeActual`  : `overtime.pendingCount(principal, "actual")` (OT thực tế chờ xác nhận)
+  - Điểm thiết kế hay: bọc mỗi bộ đếm bằng hàm `count(LongSupplier)` để nếu tài khoản thiếu quyền ở 1 mục (403) thì mục đó trả `state = "DENIED"`, các mục khác vẫn trả số liệu bình thường (`"READY"`), không làm sập cả màn hình Dashboard.
+
+
+--------------------------------------------------------------------------------
+7.3. [★★☆] Xu hướng 6 tháng gần nhất (OT, Đi muộn, Tuyển mới, Nghỉ việc)
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/OverviewTrendsService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/OverviewTrendsController.java
+- Endpoint  : GET /api/overview/trends?date=YYYY-MM-DD
+
+- Chữ ký hàm:
+  public List<Month> get(AuthenticatedAccount principal, LocalDate date)
+
+- Logic nghiệp vụ cốt lõi:
+  1) Khởi tạo sẵn `LinkedHashMap` chứa đủ 6 tháng gần nhất (`first = YearMonth.from(today).minusMonths(5)` -> chạy vòng `for` 6 lần với giá trị 0) để tháng nào không có dữ liệu vẫn trả về cột 0 chứ không bị khuyết tháng!
+  2) Dùng CTE `events` với `UNION ALL` gộp 4 nguồn sự kiện:
+     - `'OT'`  : `overtime_requests` có `status = 'DA_DUYET' AND confirmed_at IS NOT NULL`
+     - `'LATE'`: `attendance_records` có `attendance_result = 'DI_LAM'` và `actual_start > DATEADD(minute, 15, planned_start)` (đi muộn > 15 phút)
+     - `'HIRE'`: `employees.hire_date`
+     - `'EXIT'`: `employees.termination_date`
+  3) `GROUP BY CONVERT(char(7), ev.event_day, 126)` và đếm `COUNT_BIG(CASE WHEN ev.kind = '...' THEN 1 END)`.
+  4) Ghi đè các tháng có số liệu vào `LinkedHashMap` ban đầu và trả về danh sách đủ 6 tháng theo thứ tự thời gian.
+
+
+--------------------------------------------------------------------------------
+7.4. [★☆☆] Tổng quan riêng cho vai trò HR
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/HrOverviewService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/HrOverviewController.java
+- Endpoint  : GET /api/overview/hr
+
+- Chữ ký hàm:
+  public Overview get(AuthenticatedAccount actor)
+
+- Logic:
+  - Chỉ cho role `HR`. Tính mặc định từ đầu tháng hiện tại (`today.withDayOfMonth(1)`) đến `today`.
+  - Tái sử dụng 3 service thống kê chính: `EmployeeStatisticsService`, `ContractStatisticsService` (expiringWithinDays = 30), và `WorkStatisticsService` (các service này tự động lọc phạm vi HR thông qua `HrScopedReportService`).
+
+
+================================================================================
+PHẦN 8: BÁO CÁO PHÂN QUYỀN PHẠM VI HR, LỌC PHÒNG BAN & XUẤT EXCEL
+================================================================================
+
+--------------------------------------------------------------------------------
+8.1. [★★☆] Báo cáo giới hạn theo phòng ban HR phụ trách (HrScopedReportService)
+--------------------------------------------------------------------------------
+- Service: HRM_System/src/main/java/com/hrm/service/HrScopedReportService.java
+- 4 hàm chính:
+  1) `employees(LocalDate today)`
+  2) `contracts(LocalDate from, LocalDate to, LocalDate date, int days, Long department)`
+  3) `work(LocalDate from, LocalDate to, boolean invalidationColumn)`
+  4) `payroll(LocalDate from, LocalDate to)`
+
+- Điểm bảo mật quan trọng (RẤT HAY BỊ HỎI KHI COVER NGUYÊN ĐỒ ÁN):
+  - Mọi phép đếm/cộng của HR đều được lọc NGAY TRONG SQL DATABASE trước khi gom nhóm (không lấy hết lên Java rồi mới filter), thông qua bảng phân quyền phạm vi `dbo.hr_department_scopes`:
+    `hs.hr_account_id = ? AND hs.revoked_at IS NULL AND hs.effective_from <= SYSUTCDATETIME() AND (hs.effective_to IS NULL OR hs.effective_to > SYSUTCDATETIME())`.
+  - Đối với nghỉ phép/tăng ca (hàm `segments`): nếu nhân viên chuyển phòng ban giữa kỳ, SQL còn cắt đúng đoạn thời gian nhân viên thuộc phòng ban mà HR đó quản lý (`CASE WHEN start < effective_from ...`).
+
+
+--------------------------------------------------------------------------------
+8.2. [★★☆] Drill-down thống kê theo phòng ban & phiên bản bảng lương cố định
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ReportDepartmentService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/ReportMonitoringController.java
+- Các hàm chính:
+  1) `work(LocalDate from, LocalDate to, long department)`
+     -> Endpoint: `GET /api/reports/monitor/work`
+  2) `payroll(LocalDate from, LocalDate to, long department)`
+     -> Endpoint: `GET /api/reports/monitor/payroll`
+  3) `payrollEmployees(LocalDate from, LocalDate to, long batchId, Long department, int page, int size)`
+     -> Endpoint: `GET /api/reports/monitor/payroll/{batchId}/employees`
+     (Trả danh sách nhân viên + Gross / Phụ cấp / Thưởng / Khấu trừ / Net trong ĐÚNG `batchId` đã chọn)
+  4) `payrollLines(LocalDate from, LocalDate to, long batchId, long detailId, Long department)`
+     -> Endpoint: `GET /api/reports/monitor/payroll/{batchId}/employees/{detailId}/lines`
+     (Trả từng dòng lương chi tiết của 1 nhân viên để đối soát minh bạch)
+
+
+--------------------------------------------------------------------------------
+8.3. [★☆☆] Xuất báo cáo Excel & ghi nhật ký AuditLog
+--------------------------------------------------------------------------------
+- Service   : HRM_System/src/main/java/com/hrm/service/ReportExportService.java
+- Controller: HRM_System/src/main/java/com/hrm/controller/ReportExportController.java
+- Endpoints :
+  + GET /api/reports/employees/export        & /monitor/employees/export
+  + GET /api/reports/contracts/export
+  + GET /api/reports/work/export             & /monitor/work/export
+  + GET /api/reports/payroll/export          & /monitor/payroll/export
+- Logic:
+  - Tái sử dụng đúng các Service thống kê ở Phần 1, 3, 4, 5, 8 (đảm bảo số liệu file Excel khớp 100% với màn hình Web).
+  - Xuất file `.xlsx` qua `ReportExcelWriter` (Apache POI) và tự động ghi 1 bản ghi vào `dbo.audit_logs` lưu lại ai xuất, xuất loại báo cáo gì, với bộ lọc nào.
+
+
+================================================================================
+PHẦN 9: DỰ ĐOÁN CÂU HỎI VẤN ĐÁP, ĐỀ GÕ LẠI CODE & CHALLENGE CỦA CÔ
+================================================================================
+
+--------------------------------------------------------------------------------
+9.1. NHÓM A — 10 CÂU HỎI SÂU VỀ LƯƠNG & DỰ ÁN (PHẦN VIỆC CỦA BẠN)
+--------------------------------------------------------------------------------
+
+Câu A1: Tại sao trong thống kê quỹ lương (`PayrollStatisticsRepository`) lại có
+        đoạn `NOT EXISTS (... newer.version_no > pb.version_no)`?
+-> Trả lời:
+   Vì 1 kỳ lương (`period_id`) có thể được tính lại nhiều phiên bản (`version_no`
+   1, 2, 3...) nếu phát hiện sai sót và mở điều chỉnh. Nếu chỉ lọc `status = 'DA_CHOT'`
+   thì 1 kỳ có 2 bản chốt sẽ bị cộng tiền GẤP ĐÔI. Điều kiện `NOT EXISTS` đảm bảo
+   mỗi kỳ lương chỉ lấy DUY NHẤT phiên bản `DA_CHOT` cao nhất.
+
+Câu A2: Tại sao trong `payroll_lines` lại dùng `direction_snapshot` và
+        `component_code_snapshot` thay vì JOIN sang bảng `salary_components`?
+-> Trả lời:
+   Để bảo toàn lịch sử bất biến (immutable snapshot) của bảng lương đã chốt.
+   Nếu sau này Admin đổi tên hoặc đổi cấu hình thành phần lương trong
+   `salary_components`, thì các bảng lương quá khứ vẫn giữ nguyên tên, mã và
+   chiều cộng/trừ đúng như thời điểm chốt lương.
+
+Câu A3: Phụ cấp dự án (`PHU_CAP_DU_AN`) chảy từ module Dự án sang bảng lương
+        như thế nào? Nếu nhân viên rời dự án giữa tháng thì sao?
+-> Trả lời:
+   Khi chạy tính lương kỳ `[periodStart, periodEnd]`, hàm
+   `PayrollExecutionService.loadProjectAllowancesIntoProfiles()` truy vấn
+   `project_members` JOIN `projects`, lọc dự án đang thực hiện hoặc đã hoàn thành
+   (`status IN ('DANG_THUC_HIEN', 'HOAN_THANH')`), `project_allowance > 0`, và
+   khoảng tham gia giao với kỳ lương:
+   `joined_date <= periodEnd AND (left_date IS NULL OR left_date >= periodStart)`.
+   Sau đó nạp vào profile để `PayrollCalculationEngine` sinh dòng lương mã
+   `PHU_CAP_DU_AN` (chiều `ADD`). Nhờ đó thống kê quỹ lương và chi phí phòng ban
+   đều gom `component_code_snapshot IN ('PHU_CAP', 'PHU_CAP_DU_AN')`.
+
+Câu A4: Tại sao dùng `BigDecimal` cho tiền lương và ngân sách dự án thay vì
+        `double` hay `float`?
+-> Trả lời:
+   Vì `double`/`float` lưu số thực theo chuẩn nhị phân IEEE 754 nên dễ bị sai số
+   lẻ (ví dụ `0.1 + 0.2 = 0.30000000000000004`). Với tiền tệ, thuế, bảo hiểm,
+   tỷ trọng % và ngân sách cần độ chính xác tuyệt đối và kiểm soát rõ chế độ
+   làm tròn (`RoundingMode.HALF_UP`), nên bắt buộc dùng `BigDecimal`.
+
+Câu A5: Trong thống kê chi phí lương theo phòng ban (`getDepartmentCostSummary`),
+        làm sao biết nhân viên thuộc phòng ban nào? Nếu nhân viên có nhiều lịch sử
+        điều chuyển thì sao?
+-> Trả lời:
+   Em dùng `OUTER APPLY (SELECT TOP 1 ... FROM dbo.employee_assignments ...
+   ORDER BY effective_from DESC, assignment_id DESC)` lọc bản ghi phân công có
+   hiệu lực trong kỳ lương đó. Dùng `TOP 1` đảm bảo mỗi nhân viên chỉ thuộc ĐÚNG
+   1 phòng ban, không bao giờ bị nhân bản dòng làm sai tổng quỹ lương.
+
+Câu A6: Tại sao ở `ProjectService.aggregateProjectMetrics()` lại không gọi hàm
+        đếm member/task/issue/expense bên trong vòng lặp `for (Project p : projects)`?
+-> Trả lời:
+   Vì gọi trong vòng lặp sẽ gây ra lỗi kinh điển N+1 Query (ví dụ 20 dự án sẽ
+   bắn 1 + 20*4 = 81 câu SQL xuống DB, rất chậm). Hàm `aggregateProjectMetrics`
+   gom tất cả `projectIds` lại rồi chỉ chạy đúng 4 câu `GROUP BY ... WHERE project_id IN (...)`,
+   bất kể danh sách có 10 hay 100 dự án.
+
+Câu A7: Chỉ tiêu `overBudget` (vượt ngân sách) trong `getExpenseSummary` được
+        tính dựa trên những khoản nào? Có tính chi phí đang chờ duyệt không?
+-> Trả lời:
+   Không tính khoản `CHO_DUYET` và `TU_CHOI`. Tổng chi phí cam kết
+   `totalCommittedCost = totalMonthlyAllowance (thành viên đang active) + approvedExpenseTotal (chi phí đã duyệt)`.
+   `remainingBudget = budgetAmount - totalCommittedCost`.
+   `overBudget = true` khi `budgetAmount > 0` và `remainingBudget < 0`.
+   Khoản `pendingExpenseTotal` trả về riêng để quản lý biết sắp chi thêm bao nhiêu.
+
+Câu A8: Tiến độ dự án (`progressPercent`) được cập nhật khi nào và xử lý trường
+        hợp dự án chưa có task nào (chia cho 0) ra sao?
+-> Trả lời:
+   Được tính tự động trong `recalculateProjectProgress()` mỗi khi tạo, sửa trạng
+   thái hoặc xóa task. Nếu `total == 0` thì gán luôn `progressPercent = 0` (tránh
+   lỗi `ArithmeticException` / `NaN`), ngược lại tính `Math.round(completed * 100.0 / total)`.
+
+Câu A9: Làm sao hệ thống chặn việc thêm trùng 1 nhân viên đang tham gia vào cùng
+        1 dự án 2 lần (sẽ làm sai phụ cấp dự án)?
+-> Trả lời:
+   Chặn ở CẢ 2 tầng:
+   - Tầng Database: Filtered Unique Index `UX_project_members_active_unique` trên
+     `(project_id, employee_id) WHERE left_date IS NULL`.
+   - Tầng Service: Kiểm tra tồn tại thành viên active trước khi lưu.
+   Nhờ vậy nếu nhân viên đã rời dự án (`left_date IS NOT NULL`) rồi sau này quay
+   lại thì vẫn thêm lại được bình thường, còn đang tham gia thì không thể bị trùng.
+
+Câu A10: Công thức tính Thuế TNCN trong `PayrollCalculationEngine` chạy thế nào?
+-> Trả lời:
+   Tính theo biểu thuế lũy tiến từng phần 7 bậc của Việt Nam:
+   Thu nhập tính thuế = Tổng thu nhập chịu thuế - Phụ cấp ăn trưa miễn thuế (tối đa 730k)
+   - Bảo hiểm bắt buộc (10.5%) - Giảm trừ bản thân (11 triệu) - Giảm trừ người
+   phụ thuộc (4.4 triệu/người). Nếu <= 0 thì thuế = 0; nếu > 0 thì chia từng
+   khúc (0-5tr: 5%, 5-10tr: 10%, 10-18tr: 15%, 18-32tr: 20%, 32-52tr: 25%,
+   52-80tr: 30%, >80tr: 35%) rồi cộng lại.
+
+
+--------------------------------------------------------------------------------
+9.2. NHÓM B — 8 CÂU HỎI CHÉO MODULE ĐỂ COVER NGUYÊN ĐỒ ÁN (GÓI 100%)
+--------------------------------------------------------------------------------
+
+Câu B1: Kiến trúc phân quyền & bảo mật API của toàn dự án hoạt động thế nào?
+-> Trả lời:
+   Spring Security + JWT stateless (`JwtAuthenticationFilter` xác thực token ->
+   nạp `AuthenticatedAccount` vào `SecurityContext`). Phân quyền 2 lớp:
+   - Role (`ADMIN`, `HR`, `EMPLOYEE`) + Permission chi tiết (`REPORT_VIEW`,
+     `PAYROLL_VIEW`, `PAYROLL_MANAGE`, `ATTENDANCE_MANAGE`...) qua `@PreAuthorize`.
+   - Data Scope cho HR: kiểm tra bảng `dbo.hr_department_scopes` ngay trong SQL
+     để HR chỉ xem/thống kê được nhân viên thuộc phòng ban mình quản lý.
+
+Câu B2: Tại sao trong thống kê nhân sự (`EmployeeStatisticsRepository`) phải dùng
+        `ROW_NUMBER() OVER (PARTITION BY employee_id ORDER BY effective_from DESC, assignment_id DESC)`?
+-> Trả lời:
+   Vì `employee_assignments` lưu lịch sử điều chuyển phòng ban/chức vụ theo thời
+   gian. Nếu chỉ JOIN bình thường theo ngày hiệu lực, có thể xảy ra trường hợp
+   nhân viên có 2 bản ghi trùng ngày hiệu lực gây đếm đúp. Dùng `ROW_NUMBER()` và
+   lọc `rn = 1` đảm bảo mỗi nhân viên chỉ xuất hiện tối đa 1 lần trong thống kê.
+
+Câu B3: Tại sao thống kê nghỉ phép/tăng ca (`WorkStatisticsService`) phải dùng
+        nửa khoảng `[fromDate 00:00, toDate+1 00:00)` và tính `overlap`?
+-> Trả lời:
+   Vì 1 đơn nghỉ phép hoặc ca tăng ca đêm có thể kéo dài từ cuối tháng trước sang
+   đầu tháng này (ví dụ từ 31/03 22:00 đến 01/04 04:00). Nếu lọc đơn giản bằng
+   `BETWEEN` sẽ bỏ sót hoặc tính thừa sang tháng khác. Dùng nửa khoảng và tính
+   đoạn giao `max(start, from)` đến `min(end, to)` giúp chỉ cộng đúng số giờ nằm
+   trong kỳ báo cáo, kể cả phân bổ tỷ lệ thời gian nghỉ giải lao `actual_break_minutes`.
+
+Câu B4: Tại sao thống kê chấm công trong ngày (`OverviewAttendanceService`) dùng
+        `CASE WHEN` theo thứ tự LEAVE -> MISSING -> PRESENT -> ABSENT?
+-> Trả lời:
+   Để đảm bảo tổng 4 trạng thái không bị đếm trùng 1 nhân viên vào 2 ô khác nhau.
+   Ví dụ nhân viên đã được duyệt nghỉ phép (`LEAVE`) thì dù không chấm công cũng
+   không bị tính nhầm là thiếu công (`MISSING`) hay vắng (`ABSENT`).
+
+Câu B5: Trong `OverviewTrendsService` (xu hướng 6 tháng), tại sao phải tạo sẵn
+        `LinkedHashMap` 6 tháng với giá trị 0 trước khi chạy SQL?
+-> Trả lời:
+   Vì câu lệnh `GROUP BY` trong SQL chỉ trả về những tháng CÓ dữ liệu. Nếu tháng
+   nào không có ai đi muộn/nghỉ việc thì kết quả SQL sẽ bị thiếu tháng đó, làm
+   biểu đồ xu hướng bị nhảy cóc. Tạo sẵn `LinkedHashMap` đủ 6 tháng giữ đúng thứ
+   tự thời gian và lấp 0 cho các tháng trống.
+
+Câu B6: Trong `SeniorityReportService`, tại sao tính thâm niên dùng `Period.between`
+        mà không lấy `số ngày / 365`?
+-> Trả lời:
+   Vì có năm nhuận (366 ngày) và các tháng có 28/29/30/31 ngày. Chia 365 sẽ bị
+   lệch mốc kỷ niệm 1 năm, 5 năm dẫn đến nhảy bậc phụ cấp thâm niên sai ngày.
+   `Period.between(hireDate, endDate)` tính chuẩn theo lịch dương.
+
+Câu B7: Database có cơ chế chống xóa cứng (hard-delete) thế nào?
+-> Trả lời:
+   Hệ thống dùng các trigger chống `DELETE` vật lý trên các bảng nghiệp vụ quan
+   trọng và thay bằng xóa mềm / hủy hiệu lực (`is_active = 0`, `invalidated_at`,
+   `cancelled_at`, `revoked_at`, `left_date`). Vì thế mọi câu SQL thống kê đều
+   phải có điều kiện lọc như `invalidated_at IS NULL`, `cancelled_at IS NULL`,
+   `revoked_at IS NULL`.
+
+Câu B8: Tại sao ở `OverviewPendingService` lại bọc từng hàm đếm trong `try-catch`
+        trả về trạng thái `"READY"` / `"DENIED"` / `"ERROR"`?
+-> Trả lời:
+   Vì trên Dashboard có nhiều widget đếm hàng đợi khác nhau (chấm công, nghỉ phép,
+   OT). Có thể 1 tài khoản HR được xem đơn nghỉ phép nhưng không có quyền chấm
+   công. Bọc riêng từng bộ đếm giúp API trả về partial success thay vì ném lỗi
+   403 làm trắng toàn bộ trang Dashboard.
+
+
+--------------------------------------------------------------------------------
+9.3. NHÓM C — TOP 6 ĐỀ GÕ LẠI CODE THỐNG KÊ (<= 10 DÒNG) XÁC SUẤT RA CAO NHẤT
+--------------------------------------------------------------------------------
+(Luyện gõ thuộc lòng 6 đoạn này bằng tay, không nhìn tài liệu — mỗi đoạn chỉ 6-10 dòng!)
+
+--- ĐỀ 1 (Xác suất 95% - Module Lương):
+    Viết đoạn Java tính tổng quỹ lương (Gross, Phụ cấp, Thưởng, Khấu trừ, Net)
+    từ danh sách `List<BatchSummary> batches`.
+
+    BigDecimal gross = BigDecimal.ZERO, allowances = BigDecimal.ZERO;
+    BigDecimal bonuses = BigDecimal.ZERO, deductions = BigDecimal.ZERO;
+    long totalEmployees = 0;
+    for (BatchSummary b : batches) {
+        gross = gross.add(b.totals().grossPayroll());
+        allowances = allowances.add(b.totals().allowances());
+        bonuses = bonuses.add(b.totals().bonuses());
+        deductions = deductions.add(b.totals().deductions());
+        totalEmployees += b.employeeCount();
+    }
+    BigDecimal net = gross.subtract(deductions);
+
+--- ĐỀ 2 (Xác suất 90% - Module Lương):
+    Viết đoạn SQL `SUM(CASE WHEN ...)` thống kê Gross, Phụ cấp (gồm phụ cấp dự án),
+    Thưởng và Khấu trừ từ bảng `payroll_lines`.
+
+    SELECT COUNT(DISTINCT pd.employee_id) AS employee_count,
+           SUM(CASE WHEN pl.direction_snapshot = 'ADD' THEN pl.amount ELSE 0 END) AS gross_payroll,
+           SUM(CASE WHEN pl.direction_snapshot = 'ADD'
+                     AND pl.component_code_snapshot IN ('PHU_CAP', 'PHU_CAP_DU_AN')
+                    THEN pl.amount ELSE 0 END) AS allowances,
+           SUM(CASE WHEN pl.direction_snapshot = 'ADD'
+                     AND pl.component_code_snapshot = 'THUONG'
+                    THEN pl.amount ELSE 0 END) AS bonuses,
+           SUM(CASE WHEN pl.direction_snapshot = 'DEDUCT' THEN pl.amount ELSE 0 END) AS deductions
+    FROM dbo.payroll_details pd
+    JOIN dbo.payroll_lines pl ON pl.payroll_detail_id = pd.payroll_detail_id;
+
+--- ĐỀ 3 (Xác suất 85% - Module Lương):
+    Viết đoạn Java tính tỷ trọng % quỹ lương của từng phòng ban trên tổng quỹ lương.
+
+    BigDecimal totalGross = list.stream()
+            .map(DepartmentPayrollCostDTO::getTotalGross)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+    for (DepartmentPayrollCostDTO dto : list) {
+        double pct = totalGross.compareTo(BigDecimal.ZERO) > 0
+                ? dto.getTotalGross().multiply(BigDecimal.valueOf(100))
+                     .divide(totalGross, 2, RoundingMode.HALF_UP).doubleValue()
+                : 0.0;
+        dto.setPercentageOfTotal(pct);
+    }
+
+--- ĐỀ 4 (Xác suất 90% - Module Dự án):
+    Viết đoạn Java tính tổng chi phí đã duyệt, chờ duyệt, ngân sách còn lại và
+    cờ vượt ngân sách `overBudget` cho 1 dự án.
+
+    BigDecimal approved = BigDecimal.ZERO, pending = BigDecimal.ZERO;
+    for (ProjectExpense e : expenses) {
+        if (e.getStatus() == ProjectExpenseStatus.DA_DUYET) approved = approved.add(e.getAmount());
+        else if (e.getStatus() == ProjectExpenseStatus.CHO_DUYET) pending = pending.add(e.getAmount());
+    }
+    BigDecimal committed = totalMonthlyAllowance.add(approved);
+    BigDecimal remaining = budgetAmount.subtract(committed);
+    boolean overBudget = budgetAmount.compareTo(BigDecimal.ZERO) > 0
+            && remaining.compareTo(BigDecimal.ZERO) < 0;
+
+--- ĐỀ 5 (Xác suất 85% - Module Dự án):
+    Viết đoạn Java tính lại `%` tiến độ dự án dựa trên số task đã hoàn thành.
+
+    long total = taskRepository.countByProjectId(project.getId());
+    long completed = taskRepository.countByProjectIdAndStatus(
+            project.getId(), ProjectTaskStatus.HOAN_THANH);
+    int progress = total == 0 ? 0 : (int) Math.round((completed * 100.0) / total);
+    project.setProgressPercent(progress);
+    projectRepository.save(project);
+
+--- ĐỀ 6 (Xác suất 75% - Thâm niên / Nhân sự):
+    Viết đoạn Java đếm phân nhóm thâm niên (< 1 năm, 1-5 năm, >= 5 năm) từ `List<Row> rows`.
+
+    long total = rows.size();
+    long underOneYear = rows.stream()
+            .filter(r -> r.tenure().totalMonths() < 12).count();
+    long fiveOrMore = rows.stream()
+            .filter(r -> r.tenure().totalMonths() >= 60).count();
+    long oneToFive = total - underOneYear - fiveOrMore;
+
+
+--------------------------------------------------------------------------------
+9.4. NHÓM D — DỰ ĐOÁN CHALLENGE (KHI CÔ HỎI "CÓ LÀM ĐƯỢC HÀM BẤT KỲ KHÔNG?")
+--------------------------------------------------------------------------------
+Lưu ý quan trọng: Challenge ĐƯỢC PHÉP TỪ CHỐI nếu thấy không chắc. Chỉ nhận khi
+bạn hình dung được ngay cấu trúc SQL/Java trong đầu trong 30 giây đầu tiên!
+
+4 đề Challenge cô rất dễ ra dựa trên đúng đồ án của bạn:
+
+1) Challenge 1: "Viết câu SQL hoặc hàm Java thống kê Quỹ lương theo QUÝ (Q1-Q4)
+                của 1 năm ngay ở Backend!"
+   -> Khung giải nhanh:
+      SELECT DATEPART(QUARTER, pp.period_start) AS quarter_no,
+             SUM(CASE WHEN pl.direction_snapshot = 'ADD' THEN pl.amount ELSE 0 END) AS gross,
+             SUM(CASE WHEN pl.direction_snapshot = 'DEDUCT' THEN pl.amount ELSE 0 END) AS deduct
+      FROM dbo.payroll_periods pp
+      JOIN dbo.payroll_batches pb ON pb.period_id = pp.period_id
+      JOIN dbo.payroll_details pd ON pd.batch_id = pb.batch_id
+      JOIN dbo.payroll_lines pl ON pl.payroll_detail_id = pd.payroll_detail_id
+      WHERE YEAR(pp.period_start) = :year AND pb.status = 'DA_CHOT'
+        AND NOT EXISTS (SELECT 1 FROM dbo.payroll_batches n WHERE n.period_id = pb.period_id
+                        AND n.status = 'DA_CHOT' AND n.version_no > pb.version_no)
+      GROUP BY DATEPART(QUARTER, pp.period_start)
+      ORDER BY quarter_no;
+      (Nếu cần đủ 4 quý kể cả quý 0đ -> khởi tạo mảng/Map Q1..Q4 bằng 0 ở Java rồi đổ kết quả vào!)
+
+2) Challenge 2: "Thống kê Top 5 nhân viên đang tham gia nhiều dự án nhất và tổng
+                phụ cấp dự án của từng người."
+   -> Khung giải nhanh:
+      SELECT TOP 5 e.employee_id, e.full_name,
+             COUNT(pm.project_id) AS project_count,
+             SUM(pm.project_allowance) AS total_allowance
+      FROM dbo.project_members pm
+      JOIN dbo.employees e ON e.employee_id = pm.employee_id
+      JOIN dbo.projects p ON p.project_id = pm.project_id
+      WHERE pm.left_date IS NULL AND p.status = 'DANG_THUC_HIEN'
+      GROUP BY e.employee_id, e.full_name
+      ORDER BY project_count DESC, total_allowance DESC;
+
+3) Challenge 3: "Thống kê số lượng dự án theo từng trạng thái (CHUAN_BI,
+                DANG_THUC_HIEN, HOAN_THANH) và tổng ngân sách của mỗi trạng thái."
+   -> Khung giải nhanh:
+      SELECT status, COUNT(*) AS project_count,
+             COALESCE(SUM(budget_amount), 0) AS total_budget
+      FROM dbo.projects
+      GROUP BY status;
+
+4) Challenge 4: "Thống kê số quyết định Khen thưởng vs Kỷ luật đã duyệt và tổng
+                tiền thưởng / tổng tiền phạt trong 1 tháng."
+   -> Khung giải nhanh:
+      SELECT decision_type,
+             COUNT(*) AS decision_count,
+             COALESCE(SUM(amount), 0) AS total_amount
+      FROM dbo.employee_decisions
+      WHERE approval_status = 'DA_DUYET'
+        AND apply_date BETWEEN :fromDate AND :toDate
+      GROUP BY decision_type;
+
+================================================================================
+                        CHIẾN LƯỢC ÔN TẬP TRƯỚC BUỔI CHẤM
+================================================================================
+1. Thuộc nằm lòng Phần 1 + Phần 2 + 6 đoạn code mẫu ở Mục 9.3 (tự mở Notepad gõ
+   lại từng đoạn không nhìn tài liệu, mỗi đoạn mất < 2 phút là đạt).
+2. Đọc kỹ Phần 3 -> Phần 8 + 8 câu ở Mục 9.2 để khi cô hỏi bất kỳ module nào
+   của nhóm khác (Nhân sự, Hợp đồng, Công, Thâm niên, Dashboard, Bảo mật HR),
+   bạn đều mở đúng file, chỉ đúng dòng và giải thích mạch lạc được.
+3. Khi lên bảo vệ, tuyệt đối không chọn gói vượt khả năng:
+   - Nếu đã tự tin gõ lại trơn tru 6 đoạn code Mục 9.3 và giải thích được Phần 3-8
+     -> Tự tin chọn Gói 100%!
+   - Nếu chưa kịp đọc hết các module của bạn cùng nhóm nhưng code Lương & Dự án
+     rất chắc -> Cân nhắc Gói 70% để giữ điểm an toàn, tuyệt đối tránh rủi ro 0đ.
+================================================================================

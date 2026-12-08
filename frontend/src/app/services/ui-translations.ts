@@ -424,6 +424,11 @@ export const UI_EN: Record<string,string> = {
   "Người cũ tiếp tục làm việc tại phòng với chức vụ được chọn; phòng sẽ tạm thời chưa có trưởng phòng.": "The previous head stays in the department in the selected position. The department temporarily has no head.",
   "Ngày đầu không còn đảm nhiệm": "First day after the appointment ends",
   "Chức vụ tiếp theo": "Next position",
+  "Trưởng phòng (theo phân công hiệu lực)": "Department head (by effective assignment)",
+  "Ngày hiệu lực phải sau ngày bắt đầu phân công hiện tại.": "The effective date must be after the current assignment start date.",
+  "Đang tải chức vụ…": "Loading positions…",
+  "Chọn chức vụ tiếp theo trong phòng ban hiện tại của nhân viên.": "Choose the employee's next position in their current department.",
+  "Bổ nhiệm tại phòng ban hiện tại của nhân viên. Mỗi phòng chỉ có một trưởng phòng.": "Appoint the employee in their current department. Each department can have only one head.",
   "Chọn chức vụ": "Select a position",
   "Lý do kết thúc": "Reason for ending the appointment",
   "Lịch sử trưởng phòng": "Department head history",
@@ -751,5 +756,11 @@ export const UI_EN: Record<string,string> = {
   "Đã thực thi": "Applied",
   "đơn.": "requests.",
   "Chưa đủ thời gian để cấp phép": "Not yet eligible for a leave grant",
-  "Đơn": "Request"
+  "Đơn": "Request",
+  "Quản lý Dự án": "Project management",
+  "Quản lý danh mục dự án, theo dõi tiến độ trạng thái, phân công Trưởng dự án / Thành viên và mức phụ cấp dự án hàng tháng.": "Manage project catalog, track status progress, assign project leads/members and monthly project allowances.",
+  "Tạo dự án mới": "Create project",
+  "Tìm kiếm dự án": "Search projects",
+  "Danh sách dự án": "Project list",
+  "Đang tải danh sách dự án…": "Loading projects…"
 };
