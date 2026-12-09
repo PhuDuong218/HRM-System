@@ -5,7 +5,10 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.widget.*;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -28,6 +31,18 @@ public class MainActivity extends AppCompatActivity {
     private TextView errorText;
     private View progress;
     private android.widget.Button submit;
+    private final ActivityResultLauncher<String> localNetworkPermission = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
+                busy = false;
+                submit.setEnabled(true);
+                if (granted) {
+                    login();
+                } else {
+                    errorText.setText("Cần cho phép truy cập mạng nội bộ để kết nối máy chủ HRM. "
+                            + "Vào Cài đặt > Ứng dụng > HRM Employee > Quyền > Thiết bị ở gần để cho phép.");
+                    errorText.setVisibility(View.VISIBLE);
+                }
+            });
 
     @Override
     protected void onCreate(Bundle state) {
@@ -89,6 +104,15 @@ public class MainActivity extends AppCompatActivity {
         if (pass.isEmpty()) {
             passwordLayout.setError("Nhập mật khẩu");
             password.requestFocus();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 37
+                && getResources().getBoolean(R.bool.api_requires_local_network_permission)
+                && checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK")
+                        != PackageManager.PERMISSION_GRANTED) {
+            busy = true;
+            submit.setEnabled(false);
+            localNetworkPermission.launch("android.permission.ACCESS_LOCAL_NETWORK");
             return;
         }
         busy = true;

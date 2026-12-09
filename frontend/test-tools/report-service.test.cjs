@@ -346,3 +346,73 @@ test('work reports clip monthly API requests to applied dates and surface JSON E
     http.verify();
   } finally { injector?.destroy(); fs.unlinkSync(output); }
 });
+
+test('openExportPreview shows Excel sheets before downloading and confirmExport triggers download', async () => {
+  const output = path.join(__dirname, `.report-preview-${process.pid}.mjs`);
+  await esbuild.build({ entryPoints: [path.join(__dirname, 'report-service-harness.ts')], bundle: true,
+    packages: 'external', platform: 'node', format: 'esm', outfile: output });
+  const oldDocument = global.document;
+  const oldUrl = global.URL;
+  let injector;
+  let clickedDownloads = [];
+  try {
+    global.document = {
+      hidden: false,
+      activeElement: null,
+      createElement: () => ({ href: '', download: '', click() { clickedDownloads.push(this.download); }, remove() {} }),
+      body: { appendChild() {} }
+    };
+    global.URL = { createObjectURL: () => 'blob:mock-xlsx', revokeObjectURL: () => {} };
+    const { setup } = await import(pathToFileURL(output).href);
+    const context = setup(); ({ injector } = context);
+    const { http } = context;
+    const page = context.page();
+    page.filters = { fromDate: '2026-01-01', toDate: '2026-03-31', reportDate: '', expiringWithinDays: 30, departmentId: '' };
+    page.select('payroll');
+    const totals = { grossPayroll: '15000000', allowances: '2000000', bonuses: '1000000', deductions: '500000', netPayroll: '17500000' };
+    const batch = { periodId: 10, periodCode: '2026-01', periodStart: '2026-01-01', periodEnd: '2026-01-31', batchId: 99, versionNo: 1, employeeCount: 5, totals };
+    http.expectOne(req => req.url === '/api/reports/payroll').flush(JSON.stringify({
+      fromDate: '2026-01-01', toDate: '2026-03-31', batchCount: 1, payrollRecordCount: 5, totals, batches: [batch]
+    }));
+    http.expectOne(req => req.url === '/api/reports/payroll').flush(JSON.stringify({
+      fromDate: '2025-10-01', toDate: '2025-12-31', batchCount: 0, payrollRecordCount: 0, totals, batches: []
+    }));
+
+    // Opening preview must NOT trigger any HTTP /export call yet.
+    page.filters.fromDate = '2025-01-01'; // Draft filter change should not affect preview or export.
+    page.openExportPreview();
+    http.expectNone(req => req.url.endsWith('/export'));
+    assert.equal(page.exportPreviewOpen, true);
+    assert.equal(page.exportPreviewData.fileName, 'payroll-report.xlsx');
+    assert.deepEqual(page.exportPreviewData.sheets.map(s => s.name), ['Bo loc', 'Tong hop', 'Theo batch']);
+    assert.equal(page.activePreviewSheet.name, 'Tong hop');
+    assert.equal(page.columnLetter(0), 'A');
+    assert.equal(page.columnLetter(26), 'AA');
+    page.selectPreviewSheet(2);
+    assert.equal(page.activePreviewSheet.name, 'Theo batch');
+    assert.equal(page.activePreviewSheet.rows[0][1].value, '2026-01');
+
+    // Cancelling preview closes without calling /export.
+    page.closeExportPreview();
+    http.expectNone(req => req.url.endsWith('/export'));
+    assert.equal(page.exportPreviewOpen, false);
+    assert.equal(page.exportPreviewData, null);
+
+    // Reopen and confirm download.
+    page.openExportPreview();
+    assert.equal(page.exportPreviewOpen, true);
+    page.confirmExport();
+    const exported = http.expectOne(req => req.url === '/api/reports/payroll/export');
+    assert.equal(exported.request.params.get('fromDate'), '2026-01-01');
+    exported.flush(new Blob(['xlsx-bytes'], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    assert.deepEqual(clickedDownloads, ['payroll-report.xlsx']);
+    assert.equal(page.exportPreviewOpen, false);
+    assert.equal(page.exporting, false);
+    http.verify();
+  } finally {
+    injector?.destroy();
+    if (oldDocument === undefined) delete global.document; else global.document = oldDocument;
+    if (oldUrl === undefined) delete global.URL; else global.URL = oldUrl;
+    fs.unlinkSync(output);
+  }
+});

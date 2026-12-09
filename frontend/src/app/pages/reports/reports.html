@@ -9,7 +9,7 @@
 <section class="surface report-surface" aria-labelledby="report-title">
   <div class="report-heading">
     <div><p class="report-kicker">{{ 'BÁO CÁO TỔNG HỢP' | translate }}</p><h2 id="report-title">{{ activeTab.label | translate }}</h2><p class="muted report-description">{{ activeTab.description | translate }}</p></div>
-    <button type="button" class="btn btn-outline-primary export-button" (click)="export()" [disabled]="!hasResult || loading || exporting">{{ (exporting ? 'Đang xuất…' : 'Xuất Excel') | translate }}</button>
+    <button type="button" class="btn btn-outline-primary export-button" (click)="openExportPreview()" [disabled]="!hasResult || loading || exporting" aria-haspopup="dialog" aria-controls="excel-preview-dialog">{{ (exporting ? 'Đang xuất…' : 'Xuất Excel') | translate }}</button>
   </div>
 
     <form class="report-filters" (submit)="submit($event)">
@@ -756,4 +756,92 @@
   }
   </div>
 </section>
+
+<dialog #exportPreviewDialog id="excel-preview-dialog" class="excel-preview-dialog" aria-labelledby="excel-preview-title" (cancel)="$event.preventDefault(); closeExportPreview()">
+  @if (exportPreviewData; as preview) {
+    <div class="excel-preview-header">
+      <div>
+        <p class="excel-preview-eyebrow">{{ 'XEM TRƯỚC TỆP EXCEL (.XLSX)' | translate }}</p>
+        <div class="excel-preview-title-row">
+          <h2 id="excel-preview-title">{{ preview.reportTitle | translate }}</h2>
+          <code class="excel-preview-filename">{{ preview.fileName }}</code>
+        </div>
+        <p class="excel-preview-meta">{{ preview.filterSummary }} · {{ preview.sheets.length }} {{ 'sheet' | translate }}</p>
+      </div>
+      <button type="button" class="excel-preview-close" (click)="closeExportPreview()" [attr.aria-label]="'Đóng' | translate">×</button>
+    </div>
+
+    <div class="excel-preview-sheet-bar" role="tablist" [attr.aria-label]="'Danh sách sheet Excel' | translate">
+      @for (sheet of preview.sheets; track sheet.name; let idx = $index) {
+        <button
+          type="button"
+          role="tab"
+          class="excel-sheet-tab"
+          [class.active]="activePreviewSheetIndex === idx"
+          [attr.aria-selected]="activePreviewSheetIndex === idx"
+          (click)="selectPreviewSheet(idx)">
+          <span>{{ sheet.label | translate }}</span>
+          <small>({{ sheet.name }}) · {{ sheet.rows.length }}</small>
+        </button>
+      }
+    </div>
+
+    <div class="excel-preview-body">
+      @if (exportError) {
+        <div [hrmNotice]="exportError" noticeKind="error" class="alert alert-danger mb-3" role="alert">{{ exportError | translate }}</div>
+      }
+      @if (activePreviewSheet; as sheet) {
+        <div class="excel-grid-wrap">
+          <table class="excel-grid-table">
+            <thead>
+              <tr class="excel-col-letters">
+                <th class="excel-gutter" scope="col"></th>
+                @for (col of sheet.columns; track $index; let cIdx = $index) {
+                  <th scope="col">{{ columnLetter(cIdx) }}</th>
+                }
+              </tr>
+              <tr class="excel-header-row">
+                <th class="excel-gutter" scope="row">1</th>
+                @for (col of sheet.columns; track $index) {
+                  <th scope="col">{{ col }}</th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @if (!sheet.rows.length) {
+                <tr>
+                  <td class="excel-gutter">2</td>
+                  <td [attr.colspan]="sheet.columns.length" class="excel-empty-row">{{ 'Chưa có dữ liệu trong sheet này.' | translate }}</td>
+                </tr>
+              } @else {
+                @for (row of sheet.rows; track $index; let rIdx = $index) {
+                  <tr>
+                    <td class="excel-gutter">{{ rIdx + 2 }}</td>
+                    @for (cell of row; track $index) {
+                      <td [class.excel-cell-right]="cell.align === 'right'">{{ cell.value }}</td>
+                    }
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+
+    <div class="excel-preview-footer">
+      <span class="excel-preview-hint">
+        @if (activePreviewSheet; as sheet) {
+          {{ 'Sheet hiện tại:' | translate }} <strong>{{ sheet.name }}</strong> · {{ sheet.rows.length }} {{ 'dòng dữ liệu' | translate }}
+        }
+      </span>
+      <div class="excel-preview-actions">
+        <button type="button" class="btn btn-outline-secondary" (click)="closeExportPreview()">{{ 'Hủy' | translate }}</button>
+        <button type="button" class="btn btn-primary" (click)="confirmExport()" [disabled]="exporting">
+          {{ (exporting ? 'Đang tải xuống…' : 'Tải xuống Excel (.xlsx)') | translate }}
+        </button>
+      </div>
+    </div>
+  }
+</dialog>
 

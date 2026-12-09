@@ -1,1 +1,4 @@
-<resources><string name="api_base_url" translatable="false">http://10.0.2.2:2005</string></resources>
+<resources>
+    <string name="api_base_url" translatable="false">http://10.0.2.2:2005</string>
+    <bool name="api_requires_local_network_permission">true</bool>
+</resources>

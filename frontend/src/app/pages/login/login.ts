@@ -31,7 +31,6 @@ export class LoginPage {
   selectedPath = '';
   selectedLabel = '';
   private auth = inject(AuthService);
-  readonly sessionNotice = this.auth.sessionNotice;
   private router = inject(Router);
   language = inject(LanguageService);
   theme = inject(ThemeService);
@@ -53,10 +52,6 @@ export class LoginPage {
 
   checkCapsLock(event: KeyboardEvent): void {
     this.capsLock = event.getModifierState('CapsLock');
-  }
-
-  dismissSessionNotice(): void {
-    this.sessionNotice.set('');
   }
 
   selectDestination(path: string, label: string): void {
