@@ -50,12 +50,6 @@
       <p class="form-label-top">{{ language.t('CHÀO MỪNG TRỞ LẠI') }}</p>
       <h2 id="login-title">{{ language.t('Đăng nhập') }}</h2>
       <p class="form-description">{{ language.t('Nhập thông tin tài khoản để truy cập không gian quản lý của bạn.') }}</p>
-      @if (sessionNotice()) {
-        <div class="session-notice" role="alert">
-          <span>{{ language.t(sessionNotice()) }}</span>
-          <button type="button" (click)="dismissSessionNotice()" [attr.aria-label]="language.t('Đóng thông báo')">×</button>
-        </div>
-      }
       @if (selectedLabel) {
         <div class="selected-destination" role="status">
           <span class="destination-icon" aria-hidden="true">→</span>

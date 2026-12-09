@@ -108,13 +108,6 @@
 .submit-button:not(:disabled):hover { background: #003561; }
 .submit-button span { font-size: 18px; line-height: 1; }
 .login-error { margin: 0; color: #b3261e; font-size: 13px; line-height: 1.5; }
-.session-notice { display:flex; align-items:flex-start; gap:12px; margin:-12px 0 24px; padding:12px 14px; border:1px solid #eed3a0; border-radius:10px; background:#fff8ea; color:#74500b; font-size:13px; line-height:1.5; }
-.session-notice span { flex:1; }
-.session-notice button { display:grid; place-items:center; flex:0 0 28px; width:28px; height:28px; margin:-4px -5px -4px 0; padding:0; border:0; border-radius:6px; background:transparent; color:inherit; font-size:22px; cursor:pointer; }
-.session-notice button:hover { background:#f3e4c2; }
-.session-notice button:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
-:host-context([data-bs-theme='dark']) .session-notice { background:#40351f; border-color:#8c6e38; color:#ffe5aa; }
-:host-context([data-bs-theme='dark']) .session-notice button:hover { background:#5a4b2e; }
 .help-note { display: flex; align-items: flex-start; gap: 12px; margin-top: 37px; padding-top: 23px; border-top: 1px solid #edf1f5; }
 .help-icon { display: grid; flex: 0 0 22px; place-items: center; height: 22px; border: 1px solid #cddbe7; border-radius: 50%; color: #6d879c; font-size: 12px; font-weight: 700; }
 .help-note p { margin: 0; color: #8a9aab; font-size: 12px; line-height: 1.7; }

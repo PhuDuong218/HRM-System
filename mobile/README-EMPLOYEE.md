@@ -35,6 +35,7 @@ Lương: /api/me/payslips và /api/me/salary, xác định nhân viên từ prin
 1. Giữ backend cổng 2005 hoạt động. Bản debug giả lập dùng http://10.0.2.2:2005.
 2. Android Studio mở thư mục mobile, chọn app và Pixel 7, nhấn Run.
 3. Đăng nhập bằng tài khoản EMPLOYEE hiện có. ADMIN/HR sử dụng web.
+   Trên Android 17 (API 37) trở lên, chọn **Cho phép** khi app hỏi quyền truy cập mạng nội bộ/thiết bị ở gần để kết nối backend trên máy tính. Nếu đã từ chối, mở Cài đặt > Ứng dụng > HRM Employee > Quyền > Thiết bị ở gần và cho phép, rồi đăng nhập lại.
 4. Phân lịch bằng ADMIN/HR trên web để thử luồng chấm công có dữ liệu thật.
 
 Hợp lệ của công, hạn gửi, khóa kỳ, phạm vi và trạng thái vẫn do backend quyết định. Việc gửi đề nghị không thay đổi công gốc trước khi được duyệt.

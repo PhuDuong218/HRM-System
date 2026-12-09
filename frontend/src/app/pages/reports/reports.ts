@@ -12,6 +12,7 @@ import { Subscription, from, map, mergeMap, toArray } from 'rxjs';
 import { ContractDetail, ContractReport, EmployeeGroupBy, EmployeeMovement, OverviewMonth, EmployeeReport, EmployeeReportDetail, GroupRow, PayrollAmounts, PayrollBatch, PayrollEmployee, PayrollLine, PayrollReport, Report, ReportDepartment, ReportFilters, ReportPage, ReportService, ReportType, WorkReport } from '../../services/report.service';
 import { formatMoney, sumMoney } from '../../services/report-format';
 import { LanguageService } from '../../services/language.service';
+import { buildExcelPreview, ExcelPreviewData, ExcelPreviewSheet, excelColumnLetter } from './report-excel-preview';
 
 interface ReportTab { id: ReportType; label: string; description: string; }
 interface EmployeeGroup { key: EmployeeGroupBy; label: string; description: string; rows: GroupRow[]; max: number; total: number; }
@@ -38,6 +39,7 @@ interface PayrollSelection { rowKey: string; columnKey: string; label: string; b
 })
 export class ReportsPage implements OnInit {
   @ViewChild('reportResults') private reportResults?: ElementRef<HTMLElement>;
+  @ViewChild('exportPreviewDialog') private exportPreviewDialog?: ElementRef<HTMLDialogElement>;
   private api = inject(ReportService);
   private route = inject(ActivatedRoute, { optional: true });
   private language = inject(LanguageService, { optional: true });
@@ -77,6 +79,9 @@ export class ReportsPage implements OnInit {
   loading = false;
   loadingHeight = 0;
   exporting = false;
+  exportPreviewOpen = false;
+  exportPreviewData: ExcelPreviewData | null = null;
+  activePreviewSheetIndex = 0;
   error = '';
   exportError = '';
   departments: ReportDepartment[] = [];
@@ -215,6 +220,7 @@ export class ReportsPage implements OnInit {
     this.selected = type;
     this.exporting = false;
     this.exportError = '';
+    this.closeExportPreview();
     this.load();
   }
 
@@ -308,6 +314,62 @@ export class ReportsPage implements OnInit {
     });
   }
 
+  get activePreviewSheet(): ExcelPreviewSheet | null {
+    const sheets = this.exportPreviewData?.sheets;
+    if (!sheets?.length) return null;
+    return sheets[this.activePreviewSheetIndex] ?? sheets[0];
+  }
+
+  columnLetter(index: number): string {
+    return excelColumnLetter(index);
+  }
+
+  openExportPreview(): void {
+    if (!this.appliedFilters || !this.hasResult || this.loading || this.exporting) return;
+    this.exportError = '';
+    const preview = buildExcelPreview({
+      type: this.selected,
+      filters: this.appliedFilters,
+      departments: this.departments,
+      employeeReport: this.employeeReport,
+      movements: this.movements,
+      contractReport: this.contractReport,
+      workReport: this.workReport,
+      payrollReport: this.payrollReport
+    });
+    if (!preview) return;
+    this.exportPreviewData = preview;
+    this.activePreviewSheetIndex = preview.sheets.length > 1 ? 1 : 0;
+    this.exportPreviewOpen = true;
+    const dialog = this.exportPreviewDialog?.nativeElement;
+    if (dialog && typeof dialog.showModal === 'function' && !dialog.open) {
+      dialog.showModal();
+    }
+  }
+
+  selectPreviewSheet(index: number): void {
+    if (!this.exportPreviewData || index < 0 || index >= this.exportPreviewData.sheets.length) return;
+    this.activePreviewSheetIndex = index;
+  }
+
+  closeExportPreview(): void {
+    if (this.exporting) {
+      this.exportRequest?.unsubscribe();
+      this.exporting = false;
+    }
+    this.exportPreviewOpen = false;
+    this.exportPreviewData = null;
+    this.activePreviewSheetIndex = 0;
+    const dialog = this.exportPreviewDialog?.nativeElement;
+    if (dialog && typeof dialog.close === 'function' && dialog.open) {
+      dialog.close();
+    }
+  }
+
+  confirmExport(): void {
+    this.export();
+  }
+
   export(): void {
     if (!this.appliedFilters || this.loading || this.exporting) return;
     this.exporting = true;
@@ -328,6 +390,9 @@ export class ReportsPage implements OnInit {
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (this.exportPreviewOpen) {
+          this.closeExportPreview();
+        }
       },
       error: (error: unknown) => { this.exporting = false; this.exportError = this.errorMessage(error); }
     });
@@ -1031,6 +1096,7 @@ export class ReportsPage implements OnInit {
   }
 
   private clearResults(): void {
+    this.closeExportPreview();
     this.closeEmployeeDetails(); this.closePayrollEmployees();
     this.employeeReport = null; this.contractReport = null; this.workReport = null; this.payrollReport = null;
     this.employeeGroups = []; this.appliedFilters = undefined;
